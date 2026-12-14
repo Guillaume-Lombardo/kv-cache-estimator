@@ -348,13 +348,17 @@ export function compressedEntries(g: Extract<LayerGroup, { kind: "compressed" }>
 }
 
 /** Shard a layer group's cache across GPUs in TP. */
-function tpSharding(g: LayerGroup, tp: number): { perGpu: number; replication: number } {
+function tpSharding(g: LayerGroup, tp: number, kvB: number): { perGpu: number; replication: number } {
   if (tp === 1) return { perGpu: 1, replication: 1 };
   switch (g.kind) {
     case "full":
     case "sliding": {
       const headsPerGpu = Math.ceil(g.kvHeads / tp);
-      return { perGpu: headsPerGpu / g.kvHeads, replication: (headsPerGpu * tp) / g.kvHeads };
+      // All TP ranks read the single MSA index key, even when the GQA heads are sharded.
+      const index = g.kind === "full" ? (g.indexHeadDim ?? 0) * kvB : 0;
+      const perHead = (g.headDim + (g.headDimV ?? g.headDim)) * kvB + (g.extraBytesPerToken ?? 0) / g.kvHeads;
+      const perGpu = (headsPerGpu * perHead + index) / (g.kvHeads * perHead + index);
+      return { perGpu, replication: perGpu * tp };
     }
     case "mla":
     case "compressed":
@@ -426,10 +430,12 @@ export function estimate(input: EstimateInput): Estimate {
       case "sliding": {
         const dv = g.headDimV ?? g.headDim;
         const tokens = storedTokens(g, ctx, engine);
-        const perTok = g.kvHeads * (g.headDim + dv) * kvB + (g.extraBytesPerToken ?? 0);
+        const indexDim = g.kind === "full" ? g.indexHeadDim ?? 0 : 0;
+        const perTok = (g.kvHeads * (g.headDim + dv) + indexDim) * kvB + (g.extraBytesPerToken ?? 0);
         bytes = g.count * perTok * tokens;
         if (tokens === ctx) perTokenBytes += g.count * perTok;
         detail = t(`${g.kvHeads} têtes KV × (${g.headDim}+${dv})`, `${g.kvHeads} KV heads × (${g.headDim}+${dv})`);
+        if (indexDim) detail += t(` + ${indexDim} (clé d'index)`, ` + ${indexDim} (index key)`);
         if (g.kind === "sliding")
           detail += slidingWindowSaves(engine)
             ? t(` · fenêtre ${windowLabel(g.window)}`, ` · ${windowLabel(g.window)} window`)
@@ -467,7 +473,7 @@ export function estimate(input: EstimateInput): Estimate {
         break;
       }
     }
-    const s = mode === "dp-ep" || n === 1 ? { perGpu: 1, replication: 1 } : tpSharding(g, tp);
+    const s = mode === "dp-ep" || n === 1 ? { perGpu: 1, replication: 1 } : tpSharding(g, tp, kvB);
     for (let k = 0; k < g.count; k++) perLayer.push({ cost: (bytes / g.count) * s.perGpu, group: gi });
     groups.push({ kind: g.kind, label: groupLabel(g, t), count: g.count, detail, bytes, perGpuBytes: 0, replication: s.replication });
   });
@@ -777,7 +783,7 @@ export function collectIssues(input: EstimateInput, est: Estimate, weightFormats
       code: "dsa-indexer",
       severity: "info",
       title: t("Index d'attention parcimonieuse (DSA) inclus", "Sparse attention index (DSA) included"),
-      detail: t("Clés de l'indexeur stockées en FP8 + échelle, en plus du latent.", "Indexer keys stored in FP8 + scale, in addition to the latent."),
+      detail: t("Les clés de l'indexeur s'ajoutent au latent à taille fixe par token.", "Indexer keys add a fixed number of bytes per token to the latent."),
     });
   if (m.layers.some((g) => g.kind === "full" && (g.extraBytesPerToken ?? 0) > 0))
     out.push({

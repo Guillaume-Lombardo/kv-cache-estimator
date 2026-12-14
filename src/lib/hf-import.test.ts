@@ -63,6 +63,50 @@ describe("convertHfConfig", async () => {
     ]);
   });
 
+  it("counts only Kimi's DSA layers among the NoPE latent caches", () => {
+    const { model } = convertHfConfig({
+      hidden_size: 7168, num_hidden_layers: 4, num_attention_heads: 96, vocab_size: 163840,
+      kv_lora_rank: 512, mla_use_nope: true, linear_attn_config: { kda_layers: [1, 2], full_attn_layers: [3, 4] },
+      dsa_config: { dsa_layers: [4], index_head_dim: 128 },
+    });
+    expect(model.layers.slice(1)).toEqual([
+      { kind: "mla", count: 1, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 132 },
+      { kind: "mla", count: 1, kvLoraRank: 512, ropeHeadDim: 0 },
+    ]);
+  });
+
+  it("keeps MiniMax's MSA mask independent of the dense FFN mask and detects mixed weights", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "MiniMaxAI__MiniMax-M3.1-Flash.json"), "utf8"));
+    const { model } = convertHfConfig(json);
+    expect(model.paramsB).toBe(427.05);
+    expect(model.layers).toEqual([{ kind: "full", count: 60, kvHeads: 4, headDim: 128, indexHeadDim: 128 }]);
+    expect(model.expertParamsB).toBeCloseTo(57 * 128 * 3 * 6144 * 3072 / 1e9, 1);
+    expect(model.nativeWeightFormat).toBe("nvfp4");
+    expect(model.nativeNonExpertBitsPerParam).toBe(8.25);
+  });
+
+  it("counts LongCat's paired MLA blocks, shared BF16 index and one copy of the N-gram tables", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "meituan-longcat__LongCat-2.5.json"), "utf8"));
+    const { model } = convertHfConfig(json);
+    expect(model.layers).toEqual([
+      { kind: "mla", count: 38, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 256 },
+      { kind: "mla", count: 38, kvLoraRank: 512, ropeHeadDim: 64 },
+    ]);
+    expect(model.expertParamsB).toBeCloseTo(38 * 768 * 3 * 8192 * 2048 / 1e9, 1);
+    expect(model.paramsB).toBeGreaterThan(1630);
+    expect(model.paramsB).toBeLessThan(1650);
+    expect(model.tags).toContain("vision");
+  });
+
+  it("includes resident DeepSeek Engram tables without activating all rows", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "deepseek-ai__DeepSeek-V4.1-Flash-1214.json"), "utf8"));
+    const { model } = convertHfConfig(json);
+    const text = json.config.text_config;
+    const base = convertHfConfig({ ...text, engram_num_embeddings: [] }).model;
+    expect(model.paramsB - base.paramsB).toBeCloseTo((384006168 + 384016682) * 256 / 1e9, 1);
+    expect(model.activeParamsB).toBe(base.activeParamsB);
+  });
+
   it("imports DeepSeek V4 compressed attention, including V4.1 shared compressed caches", () => {
     const base = { hidden_size: 4096, num_hidden_layers: 4, num_attention_heads: 64, vocab_size: 129280, head_dim: 512, sliding_window: 128, index_head_dim: 128 };
     // V4: every layer with a ratio compresses its own KV; ratio-4 layers carry the indexer. The fifth entry is an MTP layer.
