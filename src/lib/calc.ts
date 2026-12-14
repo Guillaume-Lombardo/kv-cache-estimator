@@ -348,13 +348,16 @@ export function compressedEntries(g: Extract<LayerGroup, { kind: "compressed" }>
 }
 
 /** Shard a layer group's cache across GPUs in TP. */
-function tpSharding(g: LayerGroup, tp: number): { perGpu: number; replication: number } {
+function tpSharding(g: LayerGroup, tp: number, kvB: number): { perGpu: number; replication: number } {
   if (tp === 1) return { perGpu: 1, replication: 1 };
   switch (g.kind) {
     case "full":
     case "sliding": {
       const headsPerGpu = Math.ceil(g.kvHeads / tp);
-      return { perGpu: headsPerGpu / g.kvHeads, replication: (headsPerGpu * tp) / g.kvHeads };
+      const headBytes = (g.headDim + (g.headDimV ?? g.headDim)) * kvB;
+      const index = g.replicateExtra ? (g.extraBytesPerToken ?? 0) : 0;
+      const perGpu = (headsPerGpu * headBytes + index) / (g.kvHeads * headBytes + index);
+      return { perGpu, replication: perGpu * tp };
     }
     case "mla":
     case "compressed":
@@ -408,8 +411,10 @@ export function estimate(input: EstimateInput): Estimate {
     // Whole layers per stage: size for the most heavily loaded rank (ceil(L / pp) layers),
     // plus its input or output embeddings (copied at both ends when tied).
     const embSide = m.tiedEmbeddings ? embBytes : embBytes / 2;
-    const body = w.bytes - embBytes;
-    weightsPerGpu = ((body * layersPerStage) / L + embSide) / tp;
+    // Qwen4's n-gram table belongs to layer 2, so the first stage holds the whole table.
+    const ngramBytes = bytesOf((m.ngramParamsB ?? 0) * 1e9, true);
+    const body = w.bytes - embBytes - ngramBytes;
+    weightsPerGpu = ((body * layersPerStage) / L + embSide + ngramBytes) / tp;
     if (m.tiedEmbeddings) replicatedBytes = embBytes;
   }
 
@@ -430,6 +435,7 @@ export function estimate(input: EstimateInput): Estimate {
         bytes = g.count * perTok * tokens;
         if (tokens === ctx) perTokenBytes += g.count * perTok;
         detail = t(`${g.kvHeads} têtes KV × (${g.headDim}+${dv})`, `${g.kvHeads} KV heads × (${g.headDim}+${dv})`);
+        if (g.extraBytesPerToken) detail += t(` + ${g.extraBytesPerToken} o/tok (indexeur)`, ` + ${g.extraBytesPerToken} B/tok (indexer)`);
         if (g.kind === "sliding")
           detail += slidingWindowSaves(engine)
             ? t(` · fenêtre ${windowLabel(g.window)}`, ` · ${windowLabel(g.window)} window`)
@@ -467,7 +473,7 @@ export function estimate(input: EstimateInput): Estimate {
         break;
       }
     }
-    const s = mode === "dp-ep" || n === 1 ? { perGpu: 1, replication: 1 } : tpSharding(g, tp);
+    const s = mode === "dp-ep" || n === 1 ? { perGpu: 1, replication: 1 } : tpSharding(g, tp, kvB);
     for (let k = 0; k < g.count; k++) perLayer.push({ cost: (bytes / g.count) * s.perGpu, group: gi });
     groups.push({ kind: g.kind, label: groupLabel(g, t), count: g.count, detail, bytes, perGpuBytes: 0, replication: s.replication });
   });

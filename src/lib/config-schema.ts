@@ -211,6 +211,8 @@ const gqaFields = {
   headDimV: z.number().int().positive().optional(),
   /** Additional bytes per token per layer (indexer, etc.), independent of the KV format. */
   extraBytesPerToken: z.number().nonnegative().optional(),
+  /** A shared indexer key is replicated on every TP rank even when KV heads are sharded. */
+  replicateExtra: z.boolean().optional(),
 };
 
 const layerGroupSchema = z.discriminatedUnion("kind", [
@@ -273,6 +275,8 @@ export const modelSchema = z.strictObject({
   tiedEmbeddings: z.boolean().default(false),
   /** Parameters kept at 16 bits in addition to embeddings (vision encoder, attention, etc.). */
   extraUnquantizedParamsB: z.number().nonnegative().default(0),
+  /** Quantizable n-gram lookup table on a single pipeline stage, included in paramsB. */
+  ngramParamsB: z.number().positive().optional(),
   attentionHeads: z.number().int().positive(),
   /** Total decoder layers (num_hidden_layers), if different from cache-bearing layers (Mamba/MLP, NAS). */
   numLayers: z.number().int().positive().optional(),

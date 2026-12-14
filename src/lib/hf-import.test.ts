@@ -35,6 +35,25 @@ describe("convertHfConfig", async () => {
     expect(model.paramsB).toBeCloseTo(8.19, 1);
   });
 
+  it.each([
+    ["Qwen4-35B-A3B", 56.82, 20.48, 32.2, 10],
+    ["Qwen3.8-Flash-Next", 180, 51.2, 120.8, 12],
+  ] as const)("imports %s with n-gram tables and a compressed QSA index", (name, total, ngrams, routed, count) => {
+    const json = JSON.parse(readFileSync(path.join(upstream, `Qwen__${name}.json`), "utf8"));
+    const { model, paramsSource } = convertHfConfig(json);
+    // The 35 I64 hash constants are metadata. Checkpoint totals include MTP.
+    expect(paramsSource).toBe("safetensors");
+    expect(model.paramsB).toBe(total);
+    expect(model.ngramParamsB).toBe(ngrams);
+    expect(model.expertParamsB).toBe(routed);
+    expect(model.layers[1]).toEqual({ kind: "full", count, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true });
+
+    const raw = convertHfConfig(json.config, { source: json.repo });
+    expect(raw.paramsSource).toBe("estimate");
+    expect(raw.model.paramsB).toBeGreaterThan(total * 0.95);
+    expect(raw.model.activeParamsB).toBe(model.activeParamsB);
+  });
+
   it("imports shared MLA latents and FP8 weights from Mistral params.json", () => {
     const { model } = convertHfConfig({
       dim: 6144, n_layers: 4, n_heads: 64, vocab_size: 204800,

@@ -60,6 +60,22 @@ describe("estimate", async () => {
     expect(b.kv.perRequestBytes).toBe(a.kv.perRequestBytes / 2);
   });
 
+  it.each([{ kf: "bf16", bytes: 2 }, { kf: "fp8", bytes: 1 }])("Qwen4 shards $kf KV but replicates the BF16 QSA index", ({ kf, bytes }) => {
+    const ctx = 1048576;
+    const e = estimate(input(cfg, { model: "qwen4-35b-a3b", kf, contextTokens: ctx, gpuCount: 2 }));
+    const head = 2 * 256 * bytes;
+    const index = (128 * 2) / 4;
+    expect(e.kv.perTokenBytes).toBe(10 * (2 * head + index));
+    expect(e.kv.constantBytes).toBe(30 * (524288 * 4 + 24576 * 2));
+    expect(e.kv.perRequestPerGpuBytes).toBe(10 * (head + index) * ctx + e.kv.constantBytes / 2);
+    expect(e.kv.perRequestClusterBytes).toBe(2 * e.kv.perRequestPerGpuBytes);
+  });
+
+  it.each([{ wf: "bf16", bytes: 2 }, { wf: "fp8", bytes: 1 }])("Qwen4 keeps its entire $wf n-gram table on one pipeline stage", ({ wf, bytes }) => {
+    const e = estimate(input(cfg, { model: "qwen4-35b-a3b", wf, gpuCount: 2, tp: 1 }));
+    expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 20.48e9 * bytes) / 2, 0);
+  });
+
   it("keeps embeddings at 16 bits when quantizing", () => {
     const e = estimate(input(cfg, { wf: "int4" }));
     const emb = 151936 * 5120 * 2;

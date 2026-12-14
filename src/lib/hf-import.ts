@@ -243,7 +243,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   const tied = Boolean(t.tie_word_embeddings ?? cfg.tie_word_embeddings ?? false);
   const window = num(t.sliding_window_size) ?? num(t.sliding_window);
   const gqa = (count: number, kv: number, hd: number, hdv?: number) =>
-    ({ kind: "full", count, kvHeads: kv, headDim: hd, ...(hdv && hdv !== hd ? { headDimV: hdv } : {}) }) as LayerGroup;
+    ({ kind: "full", count, kvHeads: kv, headDim: hd, ...(hdv && hdv !== hd ? { headDimV: hdv } : {}) }) as const;
   const swa = (count: number, kv: number, hd: number, w: number, hdv?: number) =>
     ({ kind: "sliding", count, kvHeads: kv, headDim: hd, ...(hdv && hdv !== hd ? { headDimV: hdv } : {}), window: w }) as LayerGroup;
 
@@ -385,7 +385,16 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     groups.push(swa(L - full, kvHeads, headDim, num(t.attention_chunk_size) as number, vDim), gqa(full, kvHeads, headDim, vDim));
     warnings.push(t_("Attention par chunks modélisée comme une fenêtre glissante de la taille du chunk.", "Chunked attention modeled as a sliding window of the chunk size."));
   } else if (L - linearCount > 0) {
-    groups.push(gqa(L - linearCount, kvHeads, headDim, vDim));
+    const full = gqa(L - linearCount, kvHeads, headDim, vDim);
+    // Qwen Sparse Attention selects blocks to read, but keeps every KV pair.
+    // The shared indexer stores one BF16 key per block on every TP rank.
+    const indexDim = num(t.indexer_head_dim);
+    const compression = num(t.indexer_compress_ratio);
+    if (indexDim && compression && t.indexer_kv_heads === 1) {
+      groups.push({ ...full, extraBytesPerToken: (2 * indexDim) / compression, replicateExtra: true });
+    } else {
+      groups.push(full);
+    }
     if (window && t.use_sliding_window === undefined && !layerTypes) {
       uncertain = true;
       warnings.push(
@@ -400,10 +409,20 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
 
   // --- Parameters
   const est = estimateParams(t, groups, tied, linearParamsPerLayer);
+  // Qwen4 / Qwen4-Exp: the per-layer n-gram lookup table is resident, but only
+  // a few rows are accessed per token. Ignore the small per-head vocabulary padding.
+  const pleLayers = Array.isArray(t.ple_layer_ids) ? t.ple_layer_ids.length : 0;
+  const ngramParams = pleLayers * (num(t.ngram_vocab_size_base) ?? 0) * (num(t.ple_embed_dim) ?? 0);
+  est.total += ngramParams;
   let paramsSource: ImportResult["paramsSource"] = "estimate";
   let paramsB = est.total / 1e9;
   const metaParams = obj(meta?.parameters);
-  const packed = metaParams && Object.keys(metaParams).some((k) => /^(U8|I8|I32|I64)$/.test(k));
+  // PLE stores integer hash multipliers, vocabulary sizes and offsets alongside floating-point weights.
+  const order = num(t.ngram_size) ?? 0;
+  const pleIntegers = pleLayers * (order + 2 * (order - 1) * (num(t.heads_per_ngram) ?? 0));
+  const packed = metaParams && Object.keys(metaParams).some((k) =>
+    /^(U8|I8|I32)$/.test(k) || (k === "I64" && metaParams.I64 !== pleIntegers),
+  );
   const nominal = repo ? parseNominalParams(repo.split("/").pop() ?? "") : undefined;
   if (opts.paramsB) {
     paramsB = opts.paramsB;
@@ -411,7 +430,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   } else if (meta && num(meta.total) && !packed) {
     paramsB = (num(meta.total) as number) / 1e9;
     paramsSource = "safetensors";
-  } else if (nominal && (packed || Math.abs(nominal - paramsB) / nominal > 0.35)) {
+  } else if (nominal && !ngramParams && (packed || Math.abs(nominal - paramsB) / nominal > 0.35)) {
     // Unreliable estimate (packed tensors or unrecognized architecture): keep the nominal value.
     paramsB = nominal;
     paramsSource = "repo-name";
@@ -432,7 +451,9 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   }
   const ratio = paramsB / (est.total / 1e9);
   const experts = num(t.n_routed_experts) ?? num(t.num_experts) ?? num(t.num_local_experts) ?? 0;
-  const activeB = opts.activeParamsB ?? (experts ? (est.active / 1e9) * Math.min(1.5, Math.max(0.67, ratio)) : undefined);
+  // Extra checkpoint tensors (notably MTP) do not increase the number of routed experts.
+  const scale = ngramParams ? 1 : Math.min(1.5, Math.max(0.67, ratio));
+  const activeB = opts.activeParamsB ?? (experts ? (est.active / 1e9) * scale : undefined);
   if (experts && !opts.activeParamsB) {
     uncertain = true;
     warnings.push(t_(`Paramètres actifs estimés (${round(activeB as number, 1)} B).`, `Active parameters estimated (${round(activeB as number, 1)} B).`));
@@ -488,9 +509,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     vocabSize: vocab,
     ...(tied ? { tiedEmbeddings: true } : {}),
     ...(extraUnq > 0.05 ? { extraUnquantizedParamsB: round(extraUnq, 2) } : {}),
+    ...(ngramParams ? { ngramParamsB: ngramParams / 1e9 } : {}),
     attentionHeads: heads,
     ...(L > groups.reduce((a, g) => a + g.count, 0) ? { numLayers: L } : {}),
-    ...(experts && est.routed > 0 ? { expertParamsB: round((est.routed / 1e9) * Math.min(1.5, Math.max(0.67, ratio)), 1) } : {}),
+    ...(experts && est.routed > 0 ? { expertParamsB: round((est.routed / 1e9) * scale, 1) } : {}),
     layers: groups,
     maxContext: maxPos,
     nativeWeightFormat: nativeFmt.format,

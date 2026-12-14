@@ -1547,6 +1547,113 @@ models:
     tags: [reasoning]
 
   # ================================================================ Qwen
+  # For Qwen4 and Qwen3.8, standard serving excludes mtp.* tensors (counts from
+  # the safetensors headers in catalogue order: 858624768, 2607150848, 26378027520, 424699392).
+  # extraUnquantizedParamsB is the official FP8 checkpoint's BF16 remainder after
+  # removing token embeddings, lm_head and the BF16 part of MTP. N-grams use FP8 there.
+  - id: qwen4-35b-a3b
+    name: Qwen4-35B-A3B
+    family: Qwen (Alibaba)
+    source: Qwen/Qwen4-35B-A3B
+    revision: c93e56b88723044caa5fb44d752795e41f7a0cc8
+    paramsB: 55.96
+    activeParamsB: 3
+    expertParamsB: 32.21
+    hiddenSize: 2048
+    vocabSize: 248320
+    ngramParamsB: 20.48
+    extraUnquantizedParamsB: 2.25
+    attentionHeads: 16
+    layers:
+      - { kind: linear, count: 30, ssmElements: 524288, convElements: 24576, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
+      - { kind: full, count: 10, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true }
+    maxContext: 1048576
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, fp8]
+    checkpoints: { fp8: Qwen/Qwen4-35B-A3B-FP8 }
+    ssmStateBytes: 4
+    tags: [moe, hybrid, vision, code]
+    notes:
+      - { fr: "Sur les 56,82 Md de paramètres publiés, 55,96 Md sont chargés, dont 20,48 Md de n-grammes sur GPU et 0,45 Md pour la vision. Le module MTP (0,86 Md) est exclu.", en: "Of the 56.82B published parameters, 55.96B are loaded, including 20.48B in GPU-resident n-gram embeddings and 0.45B for vision. The 0.86B MTP module is excluded." }
+      - { fr: "Gated DeltaNet et Qwen Sparse Attention (QSA). QSA sélectionne 512 blocs de 4 tokens et conserve tout le KV avec une clé BF16 de 128 éléments par bloc. Licence Apache 2.0.", en: "Gated DeltaNet and Qwen Sparse Attention (QSA). QSA selects 512 blocks of 4 tokens and retains the full KV with one 128-element BF16 key per block. Apache 2.0 License." }
+      - { fr: "Le débit estimé suppose une lecture du KV complet et peut donc être sous-estimé en contexte long.", en: "Throughput estimates assume a full KV read and may be pessimistic at long contexts." }
+
+  - id: qwen3.8-flash-next
+    name: Qwen3.8-Flash-Next
+    family: Qwen (Alibaba)
+    source: Qwen/Qwen3.8-Flash-Next
+    revision: 812d96e10a0dd82b69d749e68693698cf6c36daa
+    paramsB: 177.39
+    activeParamsB: 6
+    expertParamsB: 120.8
+    hiddenSize: 2560
+    vocabSize: 248320
+    ngramParamsB: 51.2
+    extraUnquantizedParamsB: 4.13
+    attentionHeads: 24
+    layers:
+      - { kind: linear, count: 36, ssmElements: 786432, convElements: 30720, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
+      - { kind: full, count: 12, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true }
+    maxContext: 262144
+    maxContextExtended: 1000000
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, fp8]
+    checkpoints: { fp8: Qwen/Qwen3.8-Flash-Next-FP8 }
+    ssmStateBytes: 4
+    tags: [moe, hybrid, vision, code]
+    notes:
+      - { fr: "Sur les 180 Md de paramètres publiés, 177,39 Md sont chargés, dont 51,2 Md de n-grammes sur GPU et 0,45 Md pour la vision. Le module MTP (2,61 Md) est exclu.", en: "Of the 180B published parameters, 177.39B are loaded, including 51.2B in GPU-resident n-gram embeddings and 0.45B for vision. The 2.61B MTP module is excluded." }
+      - { fr: "Gated DeltaNet et Qwen Sparse Attention (QSA). QSA conserve tout le KV avec une clé d’index BF16 de 128 éléments par bloc de 4 tokens. Licence Qwen Community 1.0.", en: "Gated DeltaNet and Qwen Sparse Attention (QSA). QSA retains the full KV with one 128-element BF16 index key per 4-token block. Qwen Community License 1.0." }
+      - { fr: "Le débit estimé suppose une lecture du KV complet et peut donc être sous-estimé en contexte long.", en: "Throughput estimates assume a full KV read and may be pessimistic at long contexts." }
+
+  - id: qwen3.8-2.4t-a95b
+    name: Qwen3.8-2.4T-A95B
+    family: Qwen (Alibaba)
+    source: Qwen/Qwen3.8-2.4T-A95B
+    revision: 4f885e51d6bbfee5866446d56d3f96f336c39723
+    paramsB: 2419.8
+    activeParamsB: 95
+    expertParamsB: 2370.82
+    hiddenSize: 8192
+    vocabSize: 248320
+    extraUnquantizedParamsB: 44.91
+    attentionHeads: 64
+    layers:
+      - { kind: linear, count: 69, ssmElements: 2097152, convElements: 61440, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
+      - { kind: full, count: 23, kvHeads: 4, headDim: 256 }
+    maxContext: 262144
+    maxContextExtended: 1010000
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, fp8]
+    checkpoints: { fp8: Qwen/Qwen3.8-2.4T-A95B-FP8 }
+    ssmStateBytes: 4
+    tags: [moe, hybrid, reasoning]
+    notes:
+      - { fr: "Modèle texte hybride Gated DeltaNet et attention globale. Seuls les experts routés sont quantifiés en FP8. Le module MTP (26,38 Md) est exclu. Licence Qwen3.8-Max.", en: "Text-only hybrid with Gated DeltaNet and global attention. Only routed experts are quantized in FP8. The 26.38B MTP module is excluded. Qwen3.8-Max License." }
+
+  - id: qwen3.8-27b
+    name: Qwen3.8-27B
+    family: Qwen (Alibaba)
+    source: Qwen/Qwen3.8-27B
+    revision: 37561816e66b5b9153b1b64c10968c18c1e6f4a0
+    paramsB: 27.36
+    hiddenSize: 5120
+    vocabSize: 248320
+    extraUnquantizedParamsB: 0.49
+    attentionHeads: 24
+    layers:
+      - { kind: linear, count: 48, ssmElements: 786432, convElements: 30720, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
+      - { kind: full, count: 16, kvHeads: 4, headDim: 256 }
+    maxContext: 262144
+    maxContextExtended: 1000000
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, fp8]
+    checkpoints: { fp8: Qwen/Qwen3.8-27B-FP8 }
+    ssmStateBytes: 4
+    tags: [hybrid, vision, code]
+    notes:
+      - { fr: "Modèle dense avec trois couches Gated DeltaNet par couche d’attention globale. L’encodeur visuel est inclus et le module MTP (0,42 Md) est exclu. Licence Apache 2.0.", en: "Dense model with three Gated DeltaNet layers per global attention layer. Includes the vision encoder and excludes the 0.42B MTP module. Apache 2.0 License." }
+
   - id: qwen3.6-35b-a3b
     name: Qwen3.6-35B-A3B
     family: Qwen (Alibaba)
