@@ -41,6 +41,8 @@ const FAMILIES: Record<string, string> = {
   nvidia: "NVIDIA",
   google: "Google (Gemma)",
   "deepseek-ai": "DeepSeek",
+  minimaxai: "MiniMax",
+  "meituan-longcat": "Meituan (LongCat)",
   openai: "OpenAI (gpt-oss)",
   "meta-llama": "Meta (Llama)",
 };
@@ -88,6 +90,8 @@ function detectNativeFormat(q: Json | undefined, dtype: unknown): { format: stri
     const method = String(q.quant_method ?? "").toLowerCase();
     const algo = String(q.quant_algo ?? "").toLowerCase();
     if (method === "mxfp4") return { format: "mxfp4" };
+    // MiniMax M3.1: MXFP8 uses one scale per 32 weights outside the NVFP4 experts.
+    if (method === "mxfp8" && q.moe_quant_algo === "NVFP4") return { format: "nvfp4", nonExpertBits: 8.25 };
     // DeepSeek V4: FP4 experts (E8M0 scale per 32) dominate the weights, the rest is FP8.
     if (String(q.expert_dtype ?? "").toLowerCase() === "fp4") return { format: "mxfp4", ...(method === "fp8" ? { nonExpertBits: 8 } : {}) };
     if (algo.includes("nvfp4") || method === "nvfp4") return { format: "nvfp4" };
@@ -160,23 +164,29 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
     }
   }
 
-  const inter = num(t.intermediate_size) ?? 4 * H;
+  const inter = num(t.intermediate_size) ?? num(t.ffn_hidden_size) ?? 4 * H;
   const experts = num(t.n_routed_experts) ?? num(t.num_experts) ?? num(t.num_local_experts) ?? 0;
-  const topk = num(t.num_experts_per_tok) ?? num(t.top_k_experts) ?? num(t.num_experts_per_token) ?? 0;
-  const moeInter = num(t.moe_intermediate_size) ?? inter;
+  const topk = num(t.num_experts_per_tok) ?? num(t.top_k_experts) ?? num(t.num_experts_per_token) ?? num(t.moe_topk) ?? 0;
+  const moeInter = num(t.moe_intermediate_size) ?? num(t.expert_ffn_hidden_size) ?? inter;
   const expertHidden = num(t.routed_expert_hidden_size) ?? num(t.moe_latent_size) ?? H;
   const shared = num(t.n_shared_experts) ?? num(t.num_shared_experts) ?? 0;
   const sharedInter = num(t.shared_expert_intermediate_size) ?? num(t.moe_shared_expert_intermediate_size) ?? moeInter;
   const pattern = typeof t.hybrid_override_pattern === "string" ? t.hybrid_override_pattern : undefined;
   let denseLayers = experts ? (num(t.first_k_dense_replace) ?? 0) : L;
   let moeLayers = experts ? L - denseLayers : 0;
-  if (pattern) {
+  if (isLongCat(t)) {
+    // Two dense FFNs and one shortcut MoE per decoder layer.
+    denseLayers = 2 * L;
+  } else if (experts && Array.isArray(t.moe_layer_freq) && t.moe_layer_freq.length === L) {
+    moeLayers = t.moe_layer_freq.filter((v) => v === 1).length;
+    denseLayers = L - moeLayers;
+  } else if (pattern) {
     // Nemotron-H: E = MoE, - = dense MLP, M/* = mixers without MLP.
     moeLayers = experts ? [...pattern].filter((c) => c === "E").length : 0;
     denseLayers = [...pattern].filter((c) => c === "-").length;
   }
   const mlpMul = t.mlp_hidden_act === "relu2" ? 2 : 3; // relu squared: no gate
-  const dense = denseLayers * mlpMul * H * inter;
+  const dense = denseLayers * mlpMul * H * (num(t.dense_intermediate_size) ?? inter);
   const perExpert = mlpMul * expertHidden * moeInter;
   let routed = moeLayers * experts * perExpert;
   let routedActive = moeLayers * topk * perExpert;
@@ -191,9 +201,18 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
   }
   const sharedP = moeLayers * shared * mlpMul * H * sharedInter;
 
-  const total = embeddings + attention + dense + routed + sharedP + router;
+  // Token lookups keep the entire table resident but touch only a few rows per token.
+  const engram = Array.isArray(t.engram_num_embeddings)
+    ? t.engram_num_embeddings.reduce((sum, rows) => sum + (num(rows) ?? 0), 0) * (num(t.engram_head_dim) ?? 0)
+    : 0;
+  const overEncoding = (num(t.oe_vocab_size_ratio) ?? 0) * vocab * H;
+  const total = embeddings + attention + dense + routed + sharedP + router + engram + overEncoding;
   const active = embeddings + attention + dense + routedActive + sharedP + router;
   return { total, active, routed, embeddings };
+}
+
+function isLongCat(t: Json): boolean {
+  return Array.isArray(t.architectures) && t.architectures.includes("LongcatCausalLM");
 }
 
 function parseNominalParams(text: string): number | undefined {
@@ -220,7 +239,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   if (cfg.dim !== undefined && cfg.n_layers !== undefined) cfg = fromMistralParams(cfg);
   const text = obj(cfg.text_config) ?? obj(cfg.llm_config) ?? obj(cfg.language_config) ?? obj(cfg.thinker_config);
   const t: Json = text ? { ...cfg, ...text } : cfg;
-  const multimodal = !!text || !!cfg.vision_config || !!cfg.vision_encoder;
+  const multimodal = !!text || !!cfg.vision_config || !!cfg.vision_encoder || obj(cfg.visual_config)?.enable === true;
   if (Array.isArray(t.layers_block_type) && typeof t.hybrid_override_pattern !== "string") {
     // Nemotron-H written as block names (Nemotron 3.5): same layout as hybrid_override_pattern.
     const blocks = t.layers_block_type as string[];
@@ -252,6 +271,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   const ssmDtype = String(t.mamba_ssm_cache_dtype ?? t.mamba_ssm_dtype ?? "");
   if (ssmDtype === "float32") ssmStateBytes = 4;
   const linCfg = obj(t.linear_attn_config);
+  const sparse = obj(t.sparse_attention_config);
   const layerTypes = Array.isArray(t.layer_types) ? (t.layer_types as string[]) : undefined;
   const countType = (re: RegExp) => layerTypes?.filter((x) => re.test(x)).length ?? 0;
 
@@ -321,13 +341,14 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     });
     groups.push(...buckets.values());
   } else if (num(t.kv_lora_rank)) {
-    const attnCount = linCfg && Array.isArray(linCfg.full_attn_layers) ? (linCfg.full_attn_layers as unknown[]).length : L - linearCount;
+    const attnCount = Array.isArray(linCfg?.full_attn_layers) ? linCfg.full_attn_layers.length : (isLongCat(t) ? 2 * L : L - linearCount);
     const rope = t.mla_use_nope === true ? 0 : (num(t.qk_rope_head_dim) ?? 64);
     const rank = num(t.kv_lora_rank) as number;
-    const idxDim = num(t.index_head_dim);
+    const dsa = obj(t.dsa_config);
+    const idxDim = num(t.index_head_dim) ?? num(dsa?.index_head_dim);
     const types = Array.isArray(t.indexer_types) ? (t.indexer_types as string[]) : undefined;
     const sources = Array.isArray(t.kv_source_layers) ? (t.kv_source_layers as number[]) : undefined;
-    let extra = idxDim ? idxDim + 4 : 0; // FP8 keys + FP32 scale
+    let extra = idxDim ? (t.index_dtype === "bf16" ? 2 * idxDim : idxDim + 4) : 0; // Otherwise FP8 keys + FP32 scale
     if (idxDim && t.index_kpool_compress === true && num(t.index_kpool)) extra = Math.round(extra / (num(t.index_kpool) as number));
     if (sources && sources.length === attnCount && sources.some((s, i) => s !== i)) {
       // Cross-layer KV sharing (Mistral Large 4): a layer reading an earlier layer's latent
@@ -343,12 +364,21 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
       });
       groups.push(...buckets.values());
     } else if (idxDim) {
-      const fullIdx = Math.min(attnCount, types ? types.filter((x) => x === "full").length : attnCount);
-      groups.push({ kind: "mla", count: fullIdx, kvLoraRank: rank, ropeHeadDim: rope, extraBytesPerToken: extra });
+      // Kimi lists its indexed MLA layers. LongCat shares each index across cli_factor attention blocks.
+      const indexed = types ? types.filter((x) => x === "full").length
+        : Array.isArray(dsa?.dsa_layers) ? dsa.dsa_layers.length
+        : Math.ceil(attnCount / Math.max(1, num(t.cli_factor) ?? 1));
+      const fullIdx = Math.min(attnCount, indexed);
+      if (fullIdx) groups.push({ kind: "mla", count: fullIdx, kvLoraRank: rank, ropeHeadDim: rope, extraBytesPerToken: extra });
       if (attnCount - fullIdx > 0) groups.push({ kind: "mla", count: attnCount - fullIdx, kvLoraRank: rank, ropeHeadDim: rope });
     } else {
       groups.push({ kind: "mla", count: attnCount, kvLoraRank: rank, ropeHeadDim: rope });
     }
+  } else if (sparse?.use_sparse_attention && Array.isArray(sparse.sparse_attention_freq) && num(sparse.sparse_index_dim)) {
+    // MiniMax MSA retains full GQA and one side key per token, even when only a few blocks are read.
+    const indexed = sparse.sparse_attention_freq.slice(0, L).filter((v) => v === 1).length;
+    if (indexed) groups.push({ ...gqa(indexed, kvHeads, headDim, vDim), indexHeadDim: num(sparse.sparse_index_dim) });
+    if (L > indexed) groups.push(gqa(L - indexed, kvHeads, headDim, vDim));
   } else if (Array.isArray(t.block_configs)) {
     // NAS-pruned models (DeciLM / Nemotron Super).
     const blocks = t.block_configs as Json[];
@@ -423,12 +453,18 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   const packed = metaParams && Object.keys(metaParams).some((k) =>
     /^(U8|I8|I32)$/.test(k) || (k === "I64" && metaParams.I64 !== pleIntegers),
   );
+  // LongCat's speculative decoder duplicates the large over-encoding tables in the checkpoint.
+  const duplicatedTables = isLongCat(t) && t.mtp_replicate_modules;
+  const q = obj(t.quantization_config) ?? obj(cfg.quantization_config);
+  const u8 = num(metaParams?.U8);
+  const packedExperts = q?.moe_quant_format === "nvfp4-pack-quantized" && u8 && u8 * 2 === est.routed;
   const nominal = repo ? parseNominalParams(repo.split("/").pop() ?? "") : undefined;
   if (opts.paramsB) {
     paramsB = opts.paramsB;
     paramsSource = "option";
-  } else if (meta && num(meta.total) && !packed) {
-    paramsB = (num(meta.total) as number) / 1e9;
+  } else if (meta && num(meta.total) && (!packed || packedExperts) && !duplicatedTables) {
+    // MiniMax M3.1: only routed experts are packed, with two parameters per U8 element.
+    paramsB = ((num(meta.total) as number) + (packedExperts ? u8 : 0)) / 1e9;
     paramsSource = "safetensors";
   } else if (nominal && !ngramParams && (packed || Math.abs(nominal - paramsB) / nominal > 0.35)) {
     // Unreliable estimate (packed tensors or unrecognized architecture): keep the nominal value.
@@ -469,7 +505,6 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   }
 
   // --- Native format
-  const q = obj(t.quantization_config) ?? obj(cfg.quantization_config);
   const nativeFmt = detectNativeFormat(q && t.expert_dtype ? { ...q, expert_dtype: t.expert_dtype } : q, t.torch_dtype ?? t.dtype ?? cfg.torch_dtype ?? cfg.dtype);
   let extraUnq = 0;
   if (metaParams && nativeFmt.format !== "bf16" && nativeFmt.format !== "fp16") {
@@ -512,7 +547,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     ...(ngramParams ? { ngramParamsB: ngramParams / 1e9 } : {}),
     attentionHeads: heads,
     ...(L > groups.reduce((a, g) => a + g.count, 0) ? { numLayers: L } : {}),
-    ...(experts && est.routed > 0 ? { expertParamsB: round((est.routed / 1e9) * scale, 1) } : {}),
+    ...(experts && est.routed > 0 ? { expertParamsB: round((est.routed / 1e9) * (packedExperts ? 1 : scale), 1) } : {}),
     layers: groups,
     maxContext: maxPos,
     nativeWeightFormat: nativeFmt.format,

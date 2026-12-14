@@ -76,6 +76,16 @@ describe("estimate", async () => {
     expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 20.48e9 * bytes) / 2, 0);
   });
 
+  it.each([{ kf: "bf16", bytes: 2 }, { kf: "fp8", bytes: 1 }, { kf: "nvfp4", bytes: 0.5625 }])(
+    "MiniMax M3.1 shards GQA but keeps one $kf index key per TP rank",
+    ({ kf, bytes }) => {
+      const e = estimate(input(cfg, { model: "minimax-m3.1-flash", gpu: "b200", wf: "nvfp4", kf, gpuCount: 4 }));
+      expect(e.kv.perTokenBytes).toBe(60 * (4 * 256 + 128) * bytes);
+      expect(e.kv.perRequestPerGpuBytes).toBe(60 * (256 + 128) * bytes * 32768);
+      expect(e.kv.perRequestClusterBytes).toBe(4 * e.kv.perRequestPerGpuBytes);
+    },
+  );
+
   it("keeps embeddings at 16 bits when quantizing", () => {
     const e = estimate(input(cfg, { wf: "int4" }));
     const emb = 151936 * 5120 * 2;

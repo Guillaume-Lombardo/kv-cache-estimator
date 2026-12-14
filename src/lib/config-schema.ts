@@ -216,7 +216,12 @@ const gqaFields = {
 };
 
 const layerGroupSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("full"), ...gqaFields }),
+  z.strictObject({
+    kind: z.literal("full"),
+    ...gqaFields,
+    /** One index key per token, replicated in TP and stored at the selected KV precision. */
+    indexHeadDim: z.number().int().positive().optional(),
+  }),
   z.strictObject({
     kind: z.literal("sliding"),
     ...gqaFields,

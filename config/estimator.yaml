@@ -1354,6 +1354,31 @@ models:
     confidence: medium
 
   # ================================================================ Moonshot (Kimi)
+  - id: kimi-k3.1-pro
+    name: Kimi K3.1 Pro (2.8T-A104B)
+    family: Moonshot (Kimi)
+    source: moonshotai/Kimi-K3.1-Pro
+    revision: 80aff651e9b2d2f5b9f70f92a0a7a77054418e16
+    paramsB: 2780.11
+    activeParamsB: 104
+    expertParamsB: 2722.74
+    hiddenSize: 7168
+    vocabSize: 163840
+    extraUnquantizedParamsB: 55.02
+    attentionHeads: 96
+    layers:
+      - { kind: linear, count: 69, ssmElements: 1572864, convElements: 110592, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
+      - { kind: mla, count: 24, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 132 }
+    maxContext: 1048576
+    nativeWeightFormat: mxfp4
+    officialWeightFormats: [mxfp4, nvfp4]
+    checkpoints: { nvfp4: nvidia/Kimi-K3.1-Pro-NVFP4 }
+    ssmStateBytes: 4
+    tags: [moe, hybrid, vision, reasoning]
+    notes:
+      - { fr: "Les 24 couches MLA sans RoPE de K3 utilisent désormais un index DSA (clé FP8 de 128 éléments et échelle FP32). Les 69 couches KDA gardent un état FP32.", en: "K3's 24 NoPE MLA layers now use a DSA index (128-element FP8 key and FP32 scale). The 69 KDA layers keep FP32 state." }
+      - { fr: "896 experts routés en MXFP4, dont 16 actifs par token. Les poids incluent MoonViT-V2 (401 M). Licence Kimi K3.1 Pro.", en: "896 MXFP4 routed experts, 16 active per token. Weights include MoonViT-V2 (401M). Kimi K3.1 Pro License." }
+
   - id: kimi-k3
     name: Kimi K3 (2,8T)
     family: Moonshot (Kimi)
@@ -1945,8 +1970,8 @@ models:
   - id: deepseek-v4.1-flash
     name: DeepSeek-V4.1-Flash (552B + Engram, A16B)
     family: DeepSeek
-    source: deepseek-ai/DeepSeek-V4.1-Flash-1017
-    revision: 1bae0e1088993b9b82de08f59de5be5a34e42170
+    source: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    revision: 1589ebaad349c28fa53ee02584ff0b48c1728522
     paramsB: 748
     activeParamsB: 16
     expertParamsB: 543.6
@@ -1967,17 +1992,16 @@ models:
     kvFormatNotes:
       nvfp4: { level: info, note: { fr: "Format KV officiel (E2M1, une échelle E4M3 par 16 canaux) : 890 o par token publiés par DeepSeek.", en: "Official KV format (E2M1, one E4M3 scale per 16 channels): 890 B per token published by DeepSeek." } }
     tags: [moe, vision, reasoning]
-    confidence: medium
     notes:
       - { fr: "Encodeur-décodeur causal : 552 B de backbone + 196 B d'Engram (tables FP8 consultées par token), comptés sur GPU. Experts FP4, reste FP8.", en: "Causal encoder-decoder: 552 B backbone + 196 B Engram (FP8 tables looked up per token), counted on the GPU. FP4 experts, FP8 elsewhere." }
       - { fr: "8 B de paramètres actifs en prefill, 16 B en décodage. Têtes DSpark (MTP) non comptées.", en: "8 B active parameters in prefill, 16 B in decode. DSpark (MTP) heads not counted." }
-      - { fr: "Licence MIT.", en: "MIT License." }
+      - { fr: "Les versions 1017 et 1214 partagent la même architecture et les mêmes tailles de cache. Licence MIT.", en: "Releases 1017 and 1214 share the same architecture and cache sizes. MIT License." }
 
   - id: deepseek-v4-pro
     name: DeepSeek-V4-Pro (1.6T-A49B)
     family: DeepSeek
-    source: deepseek-ai/DeepSeek-V4-Pro
-    revision: b5968e9190ef611bbf34a7229255be88a0e937c1
+    source: deepseek-ai/DeepSeek-V4-Pro-0813
+    revision: 72e1d3230f6c080a530b0a1d46f8eb4602340597
     paramsB: 1572
     activeParamsB: 49
     expertParamsB: 1547.4
@@ -1992,12 +2016,13 @@ models:
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 8
-    officialWeightFormats: [mxfp4]
+    officialWeightFormats: [mxfp4, nvfp4]
+    checkpoints: { nvfp4: nvidia/DeepSeek-V4-Pro-0813-NVFP4 }
     tags: [moe, reasoning]
     notes:
-      - { fr: "Experts en FP4 (échelle E8M0 par 32), reste en FP8 (~850 Go). Le module MTP (~27 B) n'est pas compté.", en: "FP4 experts (E8M0 scale per 32), FP8 elsewhere (~850 GB). The MTP module (~27 B) is not counted." }
+      - { fr: "Experts en FP4 (échelle E8M0 par 32), reste en FP8 (~850 Go). Les trois couches DSpark de la version 0813 (~79 B) sont exclues.", en: "FP4 experts (E8M0 scale per 32), FP8 elsewhere (~850 GB). The three DSpark layers in 0813 (~79B) are excluded." }
       - { fr: "Clés RoPE stockées en BF16 dans le cache officiel : environ +12 % par rapport au KV FP8 estimé.", en: "RoPE keys are stored in BF16 in the official cache: about +12% over the estimated FP8 KV." }
-      - { fr: "Licence MIT. Mise à jour 0813 avec la même architecture.", en: "MIT License. 0813 update with the same architecture." }
+      - { fr: "V4-Pro Preview et 0813 partagent les mêmes 61 couches principales. Licence MIT.", en: "V4-Pro Preview and 0813 share the same 61 backbone layers. MIT License." }
 
   - id: deepseek-v4-flash
     name: DeepSeek-V4-Flash (284B-A13B)
@@ -2490,6 +2515,30 @@ models:
     tags: [vision, swa]
 
   # ================================================================ MiniMax
+  - id: minimax-m3.1-flash
+    name: MiniMax-M3.1-Flash (428B-A23B)
+    family: MiniMax
+    source: MiniMaxAI/MiniMax-M3.1-Flash
+    revision: ce7f4df87d2e05262f5775f373dac4772f134041
+    # U8 holds two NVFP4 weights per byte. DSpark is distributed separately under dspark/.
+    paramsB: 427.05
+    activeParamsB: 23
+    expertParamsB: 413.12
+    hiddenSize: 6144
+    vocabSize: 200064
+    extraUnquantizedParamsB: 0.91
+    attentionHeads: 64
+    layers:
+      - { kind: full, count: 60, kvHeads: 4, headDim: 128, indexHeadDim: 128 }
+    maxContext: 1048576
+    nativeWeightFormat: nvfp4
+    nativeNonExpertBitsPerParam: 8.25
+    officialWeightFormats: [nvfp4]
+    tags: [moe, vision, reasoning]
+    notes:
+      - { fr: "Les 60 couches MSA conservent le KV complet et une clé d'index de 128 éléments par token. Le calcul suppose la même précision pour l'index et le KV (indexer_kv_dtype dans vLLM).", en: "All 60 MSA layers retain full KV and one 128-element index key per token. The estimate assumes matching index and KV precision (indexer_kv_dtype in vLLM)." }
+      - { fr: "Experts routés en NVFP4, couches denses en MXFP8. Les poids incluent l'encodeur vision et excluent la tête DSpark. Licence MiniMax Community.", en: "NVFP4 routed experts and MXFP8 dense layers. Weights include the vision encoder and exclude the DSpark head. MiniMax Community License." }
+
   - id: minimax-m3
     name: MiniMax-M3 (428B-A23B)
     family: MiniMax
@@ -2515,7 +2564,7 @@ models:
     confidence: medium
     notes:
       - { fr: "L'attention parcimonieuse réduit le calcul, pas le KV stocké. Format des clés proxy en production non publié : BF16 supposé.", en: "Sparse attention cuts compute, not the stored KV. Production proxy key format not published: BF16 assumed." }
-      - { fr: "MiniMax-M3.1-Flash reprend la même architecture (checkpoint MXFP8). Licence MiniMax Community.", en: "MiniMax-M3.1-Flash uses the same architecture (MXFP8 checkpoint). MiniMax Community License." }
+      - { fr: "Licence MiniMax Community.", en: "MiniMax Community License." }
 
   - id: minimax-m2.7
     name: MiniMax-M2.7 (229B-A10B)
@@ -2636,6 +2685,31 @@ models:
       - { fr: "Backbone de 196 B + encodeur vision de 1,8 B ; paramètres incluant les 3 couches MTP. Licence Apache 2.0.", en: "196 B backbone + 1.8 B vision encoder; parameters include the 3 MTP layers. Apache 2.0 License." }
 
   # ================================================================ Meituan (LongCat)
+  - id: longcat-2.5
+    name: LongCat-2.5 (1.6T-A48B)
+    family: Meituan (LongCat)
+    source: meituan-longcat/LongCat-2.5
+    revision: 60032d966e6369b822f0e61d2eff01368d38b111
+    # Safetensors headers: 1779.753 B total minus 138.017 B under model.mtp.* (including duplicate OE tables).
+    paramsB: 1641.74
+    activeParamsB: 48
+    expertParamsB: 1468.88
+    hiddenSize: 8192
+    vocabSize: 163840
+    extraUnquantizedParamsB: 138.1
+    attentionHeads: 64
+    layers:
+      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 256 }
+      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64 }
+    maxContext: 524288
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, int4]
+    checkpoints: { int4: meituan-longcat/LongCat-2.5-W4A4 }
+    tags: [moe, vision, reasoning]
+    notes:
+      - { fr: "Chaque couche comprend deux blocs MLA avec un index partagé (clé BF16 de 128 éléments). Les poids incluent les tables N-gram (135 B) et la vision (3,1 B), hors module MTP (138 B).", en: "Each layer has two MLA blocks sharing one index (128-element BF16 key). Weights include N-gram tables (135B) and vision (3.1B), excluding the MTP module (138B)." }
+      - { fr: "Le format INT4 donne une approximation du checkpoint W4A4, qui combine experts INT4 et projections INT8. Licence MIT.", en: "INT4 approximates the W4A4 checkpoint, which combines INT4 experts with INT8 projections. MIT License." }
+
   - id: longcat-2.0
     name: LongCat-2.0 (1.6T-A48B)
     family: Meituan (LongCat)
