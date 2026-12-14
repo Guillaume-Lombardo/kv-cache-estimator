@@ -42,6 +42,8 @@ Example model entry to add under `models` in a complete catalogue:
 
 Layer kinds are `full`, `sliding` (`window`), `mla` (`kvLoraRank`, `ropeHeadDim`, `extraBytesPerToken`, `kvShared`) and `linear` (`ssmElements`, `convElements`).
 
+`full` layers also accept sparse-attention indexes: `extraBytesPerToken` with `replicateExtra` (a fixed-size index key kept on every TP rank, Qwen QSA), `indexHeadDim` (one index key at the selected KV precision, kept on every TP rank, MiniMax MSA), `fixedKv` (`bytesPerHead`, `replicatedBytesPerToken`: kernel-defined storage independent of the KV format, Bienenelfe 1.1) and `kvShared` (K/V read from an earlier layer). `ngramParamsB` declares a quantizable n-gram lookup table (Qwen4) included in `paramsB` and held by a single pipeline stage.
+
 GPU entries can set `family` and `variant` (picker grouping: the family is chosen first, then the variant), `segment` (`datacenter` or `pcie`), `vendor` (`nvidia` or `amd`), `interconnect.fabric` (the scale-up fabric name used in messages, `NVLink` by default) and `priceUsdPerHour`. `defaults.workload` sets the initial workload. All new fields are optional, so catalogues written for earlier versions still validate.
 
 Text shown in the interface (descriptions, notes, support notes, labels, GPU names) accepts either one string for both languages or one string per language:
@@ -52,7 +54,7 @@ notes:
   - { fr: "Licence Mistral Research (usage commercial soumis à accord).", en: "Mistral Research License (commercial use requires an agreement)." }
 ```
 
-The catalogue contains 91 models across Mistral, Z.ai (GLM), Moonshot (Kimi), Xiaomi (MiMo), Qwen, NVIDIA, Google (Gemma), DeepSeek, OpenAI (gpt-oss), Meta (Llama and Muse), MiniMax, Reflection AI, Aleph Alpha, StepFun, Meituan (LongCat), inclusionAI (Ling), Tencent (Hunyuan), Baidu (ERNIE), Cohere, IBM (Granite) and Microsoft (Phi). Entries with a verified configuration revision have upstream snapshots in `config/upstream/`, originally collected on `feat/kv-cache-estimator`. Other entries use public architecture information with a `confidence` level (`high`, `medium`, `low`); the UI marks medium and low confidence. Some active parameter counts, including Kimi K3, GLM-5.3, MiMo-V2.6-Pro and Ring-2.6-1T, are estimates. Muse Spark Open's official repository is gated, so its architecture comes from a public republication of its `config.json`.
+The catalogue contains 104 models across Mistral, Z.ai (GLM), Moonshot (Kimi), Xiaomi (MiMo), Qwen, NVIDIA, Google (Gemma), DeepSeek, OpenAI (gpt-oss), Meta (Llama and Muse), MiniMax, Reflection AI, Aleph Alpha, StepFun, Meituan (LongCat), inclusionAI (Ling), Tencent (Hunyuan), Baidu (ERNIE), Cohere, IBM (Granite) and Microsoft (Phi). Entries with a verified configuration revision have upstream snapshots in `config/upstream/`, originally collected on `feat/kv-cache-estimator`. Other entries use public architecture information with a `confidence` level (`high`, `medium`, `low`); the UI marks medium and low confidence. Some active parameter counts, including Kimi K3, GLM-5.3, MiMo-V2.6-Pro and Ring-2.6-1T, are estimates. Muse Spark Open's official repository is gated, so its architecture comes from a public republication of its `config.json`.
 
 ## Import a model
 
@@ -69,7 +71,7 @@ Without `--append`, the command prints YAML. With `--append`, it adds the entry 
 
 The converter recognizes GQA/MHA, sliding windows (`layer_types`, `hybrid_layer_pattern`, `sliding_window_pattern`), Llama 4 chunked attention, MLA and DSA indexers (including IndexShare and pooling), cross-layer KV sharing (`kv_source_layers`), Mamba-2, Gated DeltaNet, KDA, NAS-pruned `block_configs`, and Mistral's `params.json` structure.
 
-It also recognizes DeepSeek V4 compressed attention (`compress_ratios`, including V4.1 shared compressed caches) and Nemotron-H `layers_block_type`.
+It also recognizes DeepSeek V4 compressed attention (`compress_ratios`, including V4.1 shared compressed caches) and Nemotron-H `layers_block_type`, Qwen4 n-gram tables and QSA indexes, MiniMax MSA indexes and NVFP4-packed experts, Kimi K3.1 DSA, LongCat double blocks and over-encoding tables, Ling hybrid KDA/MLA groups, ERNIE 5.5 MXFP4 experts and MLA-DSA, and Bienenelfe 1.1 sparse caches.
 
 Parameter counts use this priority:
 
@@ -78,4 +80,4 @@ Parameter counts use this priority:
 3. An estimate from architecture dimensions: attention, MLPs, experts and linear layers.
 4. The repository name when a dimension-based estimate is unreliable, for example with packed tensors.
 
-Active MoE parameters are estimates. The native format comes from `quantization_config`; SSM state uses FP32 when the configuration requires it (`mamba_ssm_cache_dtype`). The 42 upstream snapshots include source revisions. Tests check that the converter reproduces the catalogue's layer definitions for each snapshot.
+Active MoE parameters are estimates. The native format comes from `quantization_config`; SSM state uses FP32 when the configuration requires it (`mamba_ssm_cache_dtype`). The 56 upstream snapshots include source revisions. Tests check that the converter reproduces the catalogue's layer definitions for each snapshot.
