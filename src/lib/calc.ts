@@ -317,6 +317,8 @@ export function runtimeOverhead(input: EstimateInput, tp: number): RuntimeOverhe
 function groupLabel(g: LayerGroup, t: ReturnType<typeof tr>): string {
   switch (g.kind) {
     case "full":
+      if (g.kvShared) return t("Attention globale (KV partagé)", "Global attention (shared KV)");
+      if (g.fixedKv) return t("Attention parcimonieuse", "Sparse attention");
       return t("Attention globale", "Global attention");
     case "sliding":
       return t("Fenêtre glissante", "Sliding window");
@@ -354,6 +356,11 @@ function tpSharding(g: LayerGroup, tp: number, kvB: number): { perGpu: number; r
     case "full":
     case "sliding": {
       const headsPerGpu = Math.ceil(g.kvHeads / tp);
+      if (g.kind === "full" && g.fixedKv) {
+        const { bytesPerHead, replicatedBytesPerToken } = g.fixedKv;
+        const perGpu = (headsPerGpu * bytesPerHead + replicatedBytesPerToken) / (g.kvHeads * bytesPerHead + replicatedBytesPerToken);
+        return { perGpu, replication: perGpu * tp };
+      }
       // Indexer keys shared by all KV heads are stored once per TP rank: a fixed-size
       // extra (Qwen QSA, replicateExtra) or one key at the selected KV precision (MiniMax MSA).
       const index = (g.kind === "full" ? (g.indexHeadDim ?? 0) * kvB : 0) + (g.replicateExtra ? (g.extraBytesPerToken ?? 0) : 0);
@@ -434,12 +441,20 @@ export function estimate(input: EstimateInput): Estimate {
         const dv = g.headDimV ?? g.headDim;
         const tokens = storedTokens(g, ctx, engine);
         const indexDim = g.kind === "full" ? g.indexHeadDim ?? 0 : 0;
-        const perTok = (g.kvHeads * (g.headDim + dv) + indexDim) * kvB + (g.extraBytesPerToken ?? 0);
-        bytes = g.count * perTok * tokens;
-        if (tokens === ctx) perTokenBytes += g.count * perTok;
+        let perTok = (g.kvHeads * (g.headDim + dv) + indexDim) * kvB + (g.extraBytesPerToken ?? 0);
         detail = t(`${g.kvHeads} têtes KV × (${g.headDim}+${dv})`, `${g.kvHeads} KV heads × (${g.headDim}+${dv})`);
         if (g.extraBytesPerToken) detail += t(` + ${g.extraBytesPerToken} o/tok (indexeur)`, ` + ${g.extraBytesPerToken} B/tok (indexer)`);
         if (indexDim) detail += t(` + ${indexDim} (clé d'index)`, ` + ${indexDim} (index key)`);
+        if (g.kind === "full" && g.kvShared) {
+          perTok = 0;
+          detail = t("KV d'une couche précédente, non dupliqué", "K/V reused from an earlier layer");
+        } else if (g.kind === "full" && g.fixedKv) {
+          const { bytesPerHead, replicatedBytesPerToken } = g.fixedKv;
+          perTok = g.kvHeads * bytesPerHead + replicatedBytesPerToken;
+          detail = t(`${g.kvHeads} têtes KV × ${bytesPerHead} o + ${replicatedBytesPerToken} o d'index par GPU`, `${g.kvHeads} KV heads × ${bytesPerHead} B + ${replicatedBytesPerToken} B of index data per GPU`);
+        }
+        bytes = g.count * perTok * tokens;
+        if (tokens === ctx) perTokenBytes += g.count * perTok;
         if (g.kind === "sliding")
           detail += slidingWindowSaves(engine)
             ? t(` · fenêtre ${windowLabel(g.window)}`, ` · ${windowLabel(g.window)} window`)

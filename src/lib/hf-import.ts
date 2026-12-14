@@ -45,6 +45,10 @@ const FAMILIES: Record<string, string> = {
   "meituan-longcat": "Meituan (LongCat)",
   openai: "OpenAI (gpt-oss)",
   "meta-llama": "Meta (Llama)",
+  "meta-models": "Meta (Muse)",
+  "aleph-alpha": "Aleph Alpha",
+  inclusionai: "inclusionAI (Ling)",
+  baidu: "Baidu (ERNIE)",
 };
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -92,8 +96,8 @@ function detectNativeFormat(q: Json | undefined, dtype: unknown): { format: stri
     if (method === "mxfp4") return { format: "mxfp4" };
     // MiniMax M3.1: MXFP8 uses one scale per 32 weights outside the NVFP4 experts.
     if (method === "mxfp8" && q.moe_quant_algo === "NVFP4") return { format: "nvfp4", nonExpertBits: 8.25 };
-    // DeepSeek V4: FP4 experts (E8M0 scale per 32) dominate the weights, the rest is FP8.
-    if (String(q.expert_dtype ?? "").toLowerCase() === "fp4") return { format: "mxfp4", ...(method === "fp8" ? { nonExpertBits: 8 } : {}) };
+    // DeepSeek V4 and ERNIE 5.5: FP4 experts (E8M0 scale per 32) dominate the weights, the rest is FP8.
+    if (["fp4", "mxfp4"].includes(String(q.expert_dtype ?? "").toLowerCase())) return { format: "mxfp4", ...(method === "fp8" ? { nonExpertBits: 8 } : {}) };
     if (algo.includes("nvfp4") || method === "nvfp4") return { format: "nvfp4" };
     // ModelOpt mixed precision (e.g. NVFP4 experts, FP8 elsewhere): the experts dominate the weights.
     if (algo === "mixed_precision" && JSON.stringify(q.quantized_layers ?? {}).includes("NVFP4")) return { format: "nvfp4" };
@@ -143,11 +147,12 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
   for (const g of groups) {
     if (g.kind === "full" || g.kind === "sliding") {
       const dv = g.headDimV ?? g.headDim;
-      attention += g.count * (H * heads * g.headDim + H * g.kvHeads * (g.headDim + dv) + heads * dv * H);
+      const kv = g.kind === "full" && g.kvShared ? 0 : H * g.kvHeads * (g.headDim + dv);
+      attention += g.count * (H * heads * g.headDim + kv + heads * dv * H);
     } else if (g.kind === "mla") {
-      const qLora = num(t.q_lora_rank) ?? 0;
-      const nope = num(t.qk_nope_head_dim) ?? 128;
-      const v = num(t.v_head_dim) ?? 128;
+      const qLora = num(t.hybrid_mla_q_lora_rank) ?? num(t.q_lora_rank) ?? 0;
+      const nope = num(t.hybrid_mla_qk_nope_head_dim) ?? num(t.qk_nope_head_dim) ?? 128;
+      const v = num(t.hybrid_mla_v_head_dim) ?? num(t.v_head_dim) ?? 128;
       const qk = nope + g.ropeHeadDim;
       const q = qLora ? H * qLora + qLora * heads * qk : H * heads * qk;
       const kvA = g.kvShared ? 0 : H * (g.kvLoraRank + g.ropeHeadDim);
@@ -164,15 +169,16 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
     }
   }
 
-  const inter = num(t.intermediate_size) ?? num(t.ffn_hidden_size) ?? 4 * H;
+  const inter = num(t.intermediate_size) ?? num(t.ffn_hidden_size) ?? num(t.mlp_only_intermediate_size) ?? 4 * H;
   const experts = num(t.n_routed_experts) ?? num(t.num_experts) ?? num(t.num_local_experts) ?? 0;
   const topk = num(t.num_experts_per_tok) ?? num(t.top_k_experts) ?? num(t.num_experts_per_token) ?? num(t.moe_topk) ?? 0;
   const moeInter = num(t.moe_intermediate_size) ?? num(t.expert_ffn_hidden_size) ?? inter;
   const expertHidden = num(t.routed_expert_hidden_size) ?? num(t.moe_latent_size) ?? H;
-  const shared = num(t.n_shared_experts) ?? num(t.num_shared_experts) ?? 0;
-  const sharedInter = num(t.shared_expert_intermediate_size) ?? num(t.moe_shared_expert_intermediate_size) ?? moeInter;
+  const sharedSize = num(t.shared_expert_intermediate_size) ?? num(t.moe_shared_expert_intermediate_size);
+  const shared = num(t.n_shared_experts) ?? num(t.num_shared_experts) ?? (sharedSize ? 1 : 0);
+  const sharedInter = sharedSize ?? moeInter;
   const pattern = typeof t.hybrid_override_pattern === "string" ? t.hybrid_override_pattern : undefined;
-  let denseLayers = experts ? (num(t.first_k_dense_replace) ?? 0) : L;
+  let denseLayers = experts ? (num(t.first_k_dense_replace) ?? (Array.isArray(t.mlp_only_layers) ? t.mlp_only_layers.length : 0)) : L;
   let moeLayers = experts ? L - denseLayers : 0;
   if (isLongCat(t)) {
     // Two dense FFNs and one shortcut MoE per decoder layer.
@@ -272,6 +278,9 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   if (ssmDtype === "float32") ssmStateBytes = 4;
   const linCfg = obj(t.linear_attn_config);
   const sparse = obj(t.sparse_attention_config);
+  const lingGroup = t.model_type === "bailing_hybrid" && num(t.kv_lora_rank) ? num(t.layer_group_size) : undefined;
+  // Ling ends each group with MLA and uses MLA for any trailing partial group.
+  const kdaCount = lingGroup ? Math.floor(L / lingGroup) * (lingGroup - 1) : Array.isArray(linCfg?.kda_layers) ? linCfg.kda_layers.length : 0;
   const layerTypes = Array.isArray(t.layer_types) ? (t.layer_types as string[]) : undefined;
   const countType = (re: RegExp) => layerTypes?.filter((x) => re.test(x)).length ?? 0;
 
@@ -292,12 +301,13 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     const attn = [...p].filter((c) => c === "*").length;
     if (attn) groups.push(gqa(attn, kvHeads, headDim));
     if (ssmDtype !== "float32") warnings.push(t_("Type des états Mamba non précisé : 16 bits supposés (vLLM --mamba-ssm-cache-dtype).", "Mamba state type not specified: 16 bits assumed (vLLM --mamba-ssm-cache-dtype)."));
-  } else if (linCfg && Array.isArray(linCfg.kda_layers)) {
-    // Kimi Delta Attention (Kimi Linear / K3, GLM-5.3-Flash).
-    linearCount = (linCfg.kda_layers as unknown[]).length;
-    const h = num(linCfg.num_heads) ?? heads;
-    const d = num(linCfg.head_dim) ?? 128;
-    const k = num(linCfg.short_conv_kernel_size) ?? 4;
+  } else if (kdaCount > 0) {
+    // Kimi Delta Attention (Kimi Linear / K3, GLM-5.3-Flash, Ling).
+    const kda = linCfg ?? t;
+    linearCount = kdaCount;
+    const h = num(kda.num_heads) ?? heads;
+    const d = num(kda.head_dim) ?? 128;
+    const k = num(kda.short_conv_kernel_size) ?? 4;
     groups.push({ kind: "linear", count: linearCount, ssmElements: h * d * d, convElements: (k - 1) * 3 * h * d, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } });
     linearParamsPerLayer = 6 * H * h * d; // q, k, v, o + gates
     if (ssmDtype !== "float32") {
@@ -330,8 +340,15 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     const idxDim = num(t.index_head_dim);
     // FP4 indexer keys + one 4-byte scale per entry, as in DeepSeek's published per-token KV sizes.
     const idxBytes = idxDim ? idxDim / 2 + 4 : 0;
+    // ERNIE 5.5 marks token-level MLA-DSA layers with -2. Their MXFP4 index uses one scale per 32 values.
+    const hybridRank = num(t.hybrid_mla_kv_lora_rank);
+    let mlaCount = 0;
     const buckets = new Map<string, LayerGroup & { kind: "compressed" }>();
     ratios.forEach((r, i) => {
+      if (r === -2 && hybridRank) {
+        mlaCount++;
+        return;
+      }
       const owns = r > 0 && (!sources || sources.includes(i));
       const indexed = owns && idxBytes > 0 && (sources ? !indexSources || indexSources.includes(i) : r === 4);
       const key = `${owns ? r : 0}/${indexed}`;
@@ -340,6 +357,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
       else buckets.set(key, { kind: "compressed", count: 1, headDim, ...(owns ? { compressRatio: r } : {}), window: window ?? 128, ...(indexed ? { extraBytesPerEntry: idxBytes } : {}) });
     });
     groups.push(...buckets.values());
+    if (mlaCount && hybridRank) groups.push({
+      kind: "mla", count: mlaCount, kvLoraRank: hybridRank, ropeHeadDim: num(t.hybrid_mla_qk_rope_head_dim) ?? 64,
+      ...(idxDim ? { extraBytesPerToken: idxDim / 2 + Math.ceil(idxDim / 32) } : {}),
+    });
   } else if (num(t.kv_lora_rank)) {
     const attnCount = Array.isArray(linCfg?.full_attn_layers) ? linCfg.full_attn_layers.length : (isLongCat(t) ? 2 * L : L - linearCount);
     const rope = t.mla_use_nope === true ? 0 : (num(t.qk_rope_head_dim) ?? 64);
@@ -398,6 +419,20 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     const slide = values.filter((x) => x === 1).length;
     if (slide) groups.push(swa(slide, num(t.swa_num_key_value_heads) ?? kvHeads, num(t.swa_head_dim) ?? headDim, window ?? 4096, num(t.swa_v_head_dim) ?? vDim));
     if (full) groups.push(gqa(full, kvHeads, headDim, vDim));
+  } else if (t.model_type === "kolibri1_1" && layerTypes && Array.isArray(t.kv_source_layers) && t.kv_cache_qat === true) {
+    // Bienenelfe 1.1: only KV sources allocate pages. The aleph-alpha-inference plugin
+    // (7889608, SummaryCache.page_bytes) packs 128-token pages of NVFP4 KV, plus
+    // 72 B/token routing keys, 1024 B of aligned summaries and a 512 B partial sum.
+    const sources = t.kv_source_layers;
+    const indexed = sources.filter((_, i) => layerTypes[i] === "indexed_attention" || layerTypes[i] === "full_attention");
+    const owners = new Set(indexed).size;
+    const slide = countType(/sliding/);
+    if (headDim !== 128 || t.index_compression !== 16 || indexed.length + slide !== L) {
+      throw new Error(t_("Disposition du cache de Bienenelfe non prise en charge.", "Unsupported Bienenelfe cache layout."));
+    }
+    if (slide) groups.push(swa(slide, kvHeads, headDim, window ?? 513));
+    if (owners) groups.push({ kind: "full", count: owners, kvHeads, headDim, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } });
+    if (indexed.length > owners) groups.push({ kind: "full", count: indexed.length - owners, kvHeads, headDim, kvShared: true });
   } else if (countType(/sliding/) > 0) {
     // Gemma 3/4, gpt-oss: explicit layer_types.
     const slide = countType(/sliding/);
@@ -450,8 +485,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   // PLE stores integer hash multipliers, vocabulary sizes and offsets alongside floating-point weights.
   const order = num(t.ngram_size) ?? 0;
   const pleIntegers = pleLayers * (order + 2 * (order - 1) * (num(t.heads_per_ngram) ?? 0));
+  // The Hub counts ERNIE's MXFP4 experts in logical elements (same total as its FP8 variant).
+  const ernieExperts = t.model_type === "ernie5_5_moe" && obj(t.quantization_config)?.expert_dtype === "mxfp4" ? num(metaParams?.I8) : undefined;
   const packed = metaParams && Object.keys(metaParams).some((k) =>
-    /^(U8|I8|I32)$/.test(k) || (k === "I64" && metaParams.I64 !== pleIntegers),
+    (/^(U8|I8|I32)$/.test(k) && !(k === "I8" && ernieExperts)) || (k === "I64" && metaParams.I64 !== pleIntegers),
   );
   // LongCat's speculative decoder duplicates the large over-encoding tables in the checkpoint.
   const duplicatedTables = isLongCat(t) && t.mtp_replicate_modules;
@@ -547,7 +584,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     ...(ngramParams ? { ngramParamsB: ngramParams / 1e9 } : {}),
     attentionHeads: heads,
     ...(L > groups.reduce((a, g) => a + g.count, 0) ? { numLayers: L } : {}),
-    ...(experts && est.routed > 0 ? { expertParamsB: round((est.routed / 1e9) * (packedExperts ? 1 : scale), 1) } : {}),
+    ...(experts && est.routed > 0 ? { expertParamsB: round(ernieExperts ? ernieExperts / 1e9 : (est.routed / 1e9) * (packedExperts ? 1 : scale), 1) } : {}),
     layers: groups,
     maxContext: maxPos,
     nativeWeightFormat: nativeFmt.format,

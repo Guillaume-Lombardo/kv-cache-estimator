@@ -221,6 +221,14 @@ const layerGroupSchema = z.discriminatedUnion("kind", [
     ...gqaFields,
     /** One index key per token, replicated in TP and stored at the selected KV precision. */
     indexHeadDim: z.number().int().positive().optional(),
+    /** Read K/V from an earlier layer, without allocating a second cache. */
+    kvShared: z.boolean().optional(),
+    /** Kernel-defined storage independent of the selected KV format (Bienenelfe 1.1). */
+    fixedKv: z.strictObject({
+      bytesPerHead: z.number().positive(),
+      /** Routing keys and summaries are duplicated across tensor-parallel ranks. */
+      replicatedBytesPerToken: z.number().nonnegative(),
+    }).optional(),
   }),
   z.strictObject({
     kind: z.literal("sliding"),

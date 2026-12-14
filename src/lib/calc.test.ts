@@ -137,6 +137,26 @@ describe("estimate", async () => {
     expect(z.kv.perRequestBytes).toBe(62 * perTok * 131072);
   });
 
+  it("Bienenelfe 1.1 shards sparse NVFP4 heads but replicates routing data, regardless of SWA precision", () => {
+    for (const kf of ["bf16", "fp8"]) {
+      const e = estimate(input(cfg, { model: "bienenelfe-1.1", kf, gpuCount: 2 }));
+      const swa = 40 * 513 * 4 * 256 * (kf === "bf16" ? 2 : 1);
+      expect(e.kv.perTokenBytes).toBe(4 * 84480 / 128);
+      expect(e.kv.perRequestBytes).toBe(swa + 4 * 660 * 32768);
+      expect(e.kv.perRequestPerGpuBytes).toBe(swa / 2 + 4 * (2 * 144 + 84) * 32768);
+      expect(e.kv.perRequestClusterBytes).toBe(2 * e.kv.perRequestPerGpuBytes);
+      expect(e.kv.groups[2].bytes).toBe(0);
+    }
+  });
+
+  it("ERNIE 5.5 retains a 128-token window only in HCA layers", () => {
+    const e = estimate(input(cfg, { model: "ernie-5.5-flash-preview", kf: "fp8", wf: "mxfp4" }));
+    expect(e.kv.perTokenBytes).toBe(37 * 512 / 128 + 6 * (512 + 64 + 68));
+    expect(e.kv.perRequestBytes).toBe(e.kv.perTokenBytes * 32768 + 37 * 128 * 512);
+    // The safetensors index includes 38.9M FP32 parameters counted at 16 bits here.
+    expect(Math.abs(e.weights.totalBytes - 165_882_599_176)).toBeLessThan(0.1e9);
+  });
+
   it("linear layers: constant SSM (FP32) + conv state", () => {
     const a = estimate(input(cfg, { model: "qwen3.5-35b-a3b", contextTokens: 8192 }));
     const b = estimate(input(cfg, { model: "qwen3.5-35b-a3b", contextTokens: 16384 }));
