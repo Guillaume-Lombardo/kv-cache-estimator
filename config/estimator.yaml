@@ -2045,6 +2045,30 @@ models:
       - { fr: "Paramètres incluant les encodeurs vision et audio (~6 B, comptés en 16 bits). Couches globales sans RoPE.", en: "Parameters include the vision and audio encoders (~6 B, counted at 16 bits). Global layers use no RoPE." }
       - { fr: "Licence Muse Model : au-delà de 20 M$ de chiffre d'affaires annuel, un service Model-as-a-Service requiert un accord avec Meta.", en: "Muse Model License: above USD 20M in annual revenue, a Model-as-a-Service business requires an agreement with Meta." }
 
+  - id: muse-glimmer-30b
+    name: Muse Glimmer-30B
+    family: Meta (Muse)
+    source: meta-models/Muse-Glimmer-30B
+    revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+    paramsB: 29.78
+    hiddenSize: 6656
+    vocabSize: 202048
+    extraUnquantizedParamsB: 1.92
+    attentionHeads: 32
+    layers:
+      - { kind: sliding, count: 39, kvHeads: 2, headDim: 128, window: 2048 }
+      - { kind: full, count: 13, kvHeads: 2, headDim: 128 }
+    maxContext: 131072
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16, nvfp4]
+    checkpoints: { nvfp4: nvidia/Muse-Glimmer-30B-NVFP4 }
+    weightFormatNotes:
+      nvfp4: { level: info, note: { fr: "Le checkpoint NVIDIA combine NVFP4 et FP8. L'estimation en NVFP4 seul sous-évalue la mémoire des poids.", en: "The NVIDIA checkpoint mixes NVFP4 and FP8. The all-NVFP4 estimate understates weight memory." } }
+    tags: [vision, swa, reasoning]
+    notes:
+      - { fr: "Modèle dense avec trois couches locales pour une globale sans RoPE. L'encodeur vision et ses projections (1,92 B) restent en BF16. Le modèle DFlash séparé est exclu.", en: "Dense model with three local layers per global layer without RoPE. The vision encoder and projections (1.92 B) stay in BF16. The separate DFlash model is excluded." }
+      - { fr: "Meta publie aussi des poids 4 bits au format GGUF. Licence Apache 2.0.", en: "Meta also publishes 4-bit GGUF weights. Apache 2.0 License." }
+
   # ================================================================ Meta (Llama)
   - id: llama-4-maverick
     name: Llama 4 Maverick (400B-A17B)
@@ -2454,6 +2478,55 @@ models:
       - { fr: "Fenêtre de 512 tokens sur 43 couches, couches globales sans RoPE. Licence Apache 2.0.", en: "512-token window on 43 layers, global layers without RoPE. Apache 2.0 License." }
 
   # ================================================================ Aleph Alpha
+  - id: bienenelfe-1.1
+    name: Bienenelfe-1.1 (75B-A3.44B)
+    family: Aleph Alpha
+    source: Aleph-Alpha/Bienenelfe-1.1
+    revision: bedf8f6910453e42025b63ce207366ecd13b8609
+    paramsB: 75.11
+    activeParamsB: 3.44
+    expertParamsB: 72.48
+    hiddenSize: 2560
+    vocabSize: 128000
+    extraUnquantizedParamsB: 1.74
+    attentionHeads: 48
+    layers:
+      - { kind: sliding, count: 40, kvHeads: 4, headDim: 128, window: 513 }
+      # Only layers 4, 19, 24 and 29 own sparse KV pages (zero-based). The index is replicated in TP.
+      - { kind: full, count: 4, kvHeads: 4, headDim: 128, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } }
+      - { kind: full, count: 6, kvHeads: 4, headDim: 128, kvShared: true }
+    maxContext: 262144
+    maxContextExtended: 1048576
+    nativeWeightFormat: fp8
+    officialWeightFormats: [fp8]
+    tags: [moe, swa, reasoning]
+    notes:
+      - { fr: "Deux couches denses puis 48 MoE. Les dix couches d'attention parcimonieuse sélectionnent 2 048 clés et partagent quatre caches NVFP4. Le format KV choisi s'applique aux fenêtres glissantes.", en: "Two dense layers followed by 48 MoE layers. Ten sparse attention layers select 2,048 keys and share four NVFP4 caches. The selected KV format applies to the sliding windows." }
+      - { fr: "Le plugin vLLM aleph-alpha-inference prend en charge TP 1 ou 2. Aleph Alpha recommande 256k tokens et publie aussi des poids GGUF. Licence Apache 2.0.", en: "The aleph-alpha-inference vLLM plugin supports TP 1 or 2. Aleph Alpha recommends 256k tokens and also publishes GGUF weights. Apache 2.0 License." }
+
+  - id: bienenelfe-1
+    name: Bienenelfe-1 (78B-A3.46B)
+    family: Aleph Alpha
+    source: Aleph-Alpha/Bienenelfe-1
+    revision: 89dc958db810bb8d6371403b129b246d88095ddb
+    paramsB: 78.1
+    activeParamsB: 3.46
+    expertParamsB: 75.5
+    hiddenSize: 2560
+    vocabSize: 128000
+    attentionHeads: 48
+    layers:
+      - { kind: sliding, count: 40, kvHeads: 4, headDim: 128, window: 513 }
+      - { kind: full, count: 10, kvHeads: 4, headDim: 128 }
+    maxContext: 262144
+    maxContextExtended: 1048576
+    nativeWeightFormat: fp8
+    officialWeightFormats: [fp8, bf16]
+    checkpoints: { bf16: Aleph-Alpha/Bienenelfe-1-BF16 }
+    tags: [moe, swa, reasoning]
+    notes:
+      - { fr: "Même architecture que Kolibri-1. Chaque couche globale conserve son propre cache GQA. Aleph Alpha recommande 256k tokens et évalue le modèle avec un cache FP8. Licence Apache 2.0.", en: "Same architecture as Kolibri-1. Each global layer keeps its own GQA cache. Aleph Alpha recommends 256k tokens and evaluates the model with an FP8 cache. Apache 2.0 License." }
+
   - id: kolibri-1
     name: Kolibri-1 (78B-A3.5B)
     family: Aleph Alpha
@@ -2578,6 +2651,56 @@ models:
       - { fr: "Experts « zéro » : 18,6 à 31,3 B de paramètres actifs selon le token (27 B en moyenne). Licence MIT.", en: "Zero-computation experts: 18.6 to 31.3 B active parameters depending on the token (27 B on average). MIT License." }
 
   # ================================================================ inclusionAI (Ling)
+  - id: ling-3.2-flash
+    name: Ling-3.2-flash (560B-A25B)
+    family: inclusionAI (Ling)
+    source: inclusionAI/Ling-3.2-flash
+    revision: e3042e5f03c61d012b1574a0956bb03b16f464fc
+    paramsB: 572.57
+    activeParamsB: 25
+    expertParamsB: 555.66
+    hiddenSize: 4096
+    vocabSize: 157184
+    extraUnquantizedParamsB: 0.66
+    attentionHeads: 64
+    layers:
+      - { kind: linear, count: 63, ssmElements: 1048576, convElements: 73728, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
+      - { kind: mla, count: 9, kvLoraRank: 512, ropeHeadDim: 64 }
+    maxContext: 262144
+    maxContextExtended: 1048576
+    nativeWeightFormat: fp8
+    officialWeightFormats: [fp8]
+    ssmStateBytes: 4
+    tags: [moe, hybrid, vision, reasoning]
+    notes:
+      - { fr: "Comme Ling-3.1-flash, sept couches KDA pour une MLA. États KDA supposés en FP32. Extension à 1M de tokens avec YaRN.", en: "Like Ling-3.1-flash, seven KDA layers per MLA layer. KDA states assumed to be FP32. YaRN extends the context to 1M tokens." }
+      - { fr: "Les poids incluent l'encodeur vision et le module MTP désactivé par défaut (560 B annoncés). Seul le décodeur principal alimente le cache. Licence MIT.", en: "Weights include the vision encoder and the MTP module disabled by default (560 B advertised). Only the main decoder contributes to the cache. MIT License." }
+
+  - id: ling-3.2-air
+    name: Ling-3.2-air (124B-A5.5B)
+    family: inclusionAI (Ling)
+    source: inclusionAI/Ling-3.2-air
+    revision: d2c0f18ceafe47b3f7e5a894cc26ddc975f6668b
+    paramsB: 127.92
+    activeParamsB: 5.5
+    expertParamsB: 123.82
+    hiddenSize: 2560
+    vocabSize: 157184
+    extraUnquantizedParamsB: 0.51
+    attentionHeads: 32
+    layers:
+      - { kind: linear, count: 35, ssmElements: 524288, convElements: 36864, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
+      - { kind: mla, count: 7, kvLoraRank: 512, ropeHeadDim: 64 }
+    maxContext: 262144
+    maxContextExtended: 1048576
+    nativeWeightFormat: fp8
+    officialWeightFormats: [fp8]
+    ssmStateBytes: 4
+    tags: [moe, hybrid, vision, reasoning]
+    notes:
+      - { fr: "Cinq couches KDA pour une MLA. États KDA supposés en FP32. La configuration déclare une extension YaRN à 1M de tokens.", en: "Five KDA layers per MLA layer. KDA states assumed to be FP32. The configuration declares a YaRN extension to 1M tokens." }
+      - { fr: "Les poids incluent l'encodeur vision et la couche MTP (124 B annoncés). Seul le décodeur principal alimente le cache. Licence MIT.", en: "Weights include the vision encoder and MTP layer (124 B advertised). Only the main decoder contributes to the cache. MIT License." }
+
   - id: ling-3.1-flash
     name: Ling-3.1-flash (560B-A25B)
     family: inclusionAI (Ling)
@@ -2674,6 +2797,31 @@ models:
       - { fr: "256k tokens natifs ; le config.json limite à 32k par défaut. Licence Tencent Hunyuan A13B.", en: "256k tokens natively; config.json defaults to 32k. Tencent Hunyuan A13B License." }
 
   # ================================================================ Baidu (ERNIE)
+  - id: ernie-5.5-flash-preview
+    name: ERNIE-5.5-Flash-Preview (280B-A14B)
+    family: Baidu (ERNIE)
+    source: baidu/ERNIE-5.5-Flash-Preview
+    revision: 32b76b6af10728554292bfc0f53e5dbb827109b4
+    paramsB: 299.56
+    activeParamsB: 14
+    expertParamsB: 289.91
+    hiddenSize: 4096
+    vocabSize: 201216
+    extraUnquantizedParamsB: 0.49
+    attentionHeads: 64
+    layers:
+      - { kind: compressed, count: 37, headDim: 512, compressRatio: 128, window: 128 }
+      - { kind: mla, count: 6, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 68 }
+    maxContext: 1048576
+    nativeWeightFormat: mxfp4
+    nativeNonExpertBitsPerParam: 8
+    officialWeightFormats: [mxfp4, fp8, bf16]
+    checkpoints: { fp8: baidu/ERNIE-5.5-Flash-Preview-FP8, bf16: baidu/ERNIE-5.5-Flash-Preview-BF16 }
+    tags: [moe, reasoning]
+    notes:
+      - { fr: "37 couches HCA compressent l'historique par blocs de 128 tokens. Les six couches MLA-DSA gardent un latent par token et un index MXFP4 (68 o). Baidu recommande un cache FP8.", en: "37 HCA layers compress history in blocks of 128 tokens. Six MLA-DSA layers retain one latent per token and an MXFP4 index (68 B). Baidu recommends an FP8 cache." }
+      - { fr: "Experts routés en MXFP4 et autres poids quantifiés en FP8. Les poids incluent la tête DSpark à trois couches en plus du modèle de 280 B. Son cache est exclu. Licence Apache 2.0.", en: "Routed experts use MXFP4 and other quantized weights use FP8. Weights include the three-layer DSpark head in addition to the 280 B model. Its cache is excluded. Apache 2.0 License." }
+
   - id: ernie-4.5-300b-a47b
     name: ERNIE-4.5-300B-A47B
     family: Baidu (ERNIE)

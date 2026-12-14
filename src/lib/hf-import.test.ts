@@ -83,6 +83,39 @@ describe("convertHfConfig", async () => {
     ]);
   });
 
+  it("alternates KDA and MLA in Ling's text decoder, excluding the vision tower and MTP", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "inclusionAI__Ling-3.2-air.json"), "utf8"));
+    const { model } = convertHfConfig(json);
+    expect(model.ssmStateBytes).toBe(4);
+    expect(model.layers).toMatchObject([
+      { kind: "linear", count: 35, ssmElements: 32 * 128 * 128, convElements: 3 * 3 * 32 * 128 },
+      { kind: "mla", count: 7, kvLoraRank: 512, ropeHeadDim: 64 },
+    ]);
+  });
+
+  it("keeps ERNIE's MLA-DSA layers separate from HCA and reads the logical MXFP4 expert count", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "baidu__ERNIE-5.5-Flash-Preview.json"), "utf8"));
+    const { model, paramsSource } = convertHfConfig(json);
+    expect(paramsSource).toBe("safetensors");
+    expect(model).toMatchObject({ paramsB: 299.56, expertParamsB: 289.9, nativeWeightFormat: "mxfp4", nativeNonExpertBitsPerParam: 8 });
+    expect(model.layers).toEqual([
+      { kind: "compressed", count: 37, headDim: 512, window: 128, compressRatio: 128 },
+      { kind: "mla", count: 6, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 68 },
+    ]);
+  });
+
+  it("counts Bienenelfe KV sources independently of the layers that select keys", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "Aleph-Alpha__Bienenelfe-1.1.json"), "utf8"));
+    // Let one more layer read layer 4 without changing the indexer layout.
+    json.config.kv_source_layers[24] = 4;
+    const { model } = convertHfConfig(json);
+    expect(model.layers).toMatchObject([
+      { kind: "sliding", count: 40, window: 513 },
+      { kind: "full", count: 3, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } },
+      { kind: "full", count: 7, kvShared: true },
+    ]);
+  });
+
   it("sums per-block experts of NAS-pruned MoE (Nemotron 3.5 Bolt)", () => {
     const json = JSON.parse(readFileSync(path.join(upstream, "nvidia__NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16.json"), "utf8"));
     const { model } = convertHfConfig(json);
