@@ -60,6 +60,37 @@ describe("estimate", async () => {
     expect(b.kv.perRequestBytes).toBe(a.kv.perRequestBytes / 2);
   });
 
+  it.each([{ kf: "bf16", bytes: 2 }, { kf: "fp8", bytes: 1 }])("Qwen4 shards $kf KV but replicates the BF16 QSA index", ({ kf, bytes }) => {
+    const ctx = 1048576;
+    const e = estimate(input(cfg, { model: "qwen4-35b-a3b", kf, contextTokens: ctx, gpuCount: 2 }));
+    const head = 2 * 256 * bytes;
+    const index = (128 * 2) / 4;
+    expect(e.kv.perTokenBytes).toBe(10 * (2 * head + index));
+    expect(e.kv.constantBytes).toBe(30 * (524288 * 4 + 24576 * 2));
+    expect(e.kv.perRequestPerGpuBytes).toBe(10 * (head + index) * ctx + e.kv.constantBytes / 2);
+    expect(e.kv.perRequestClusterBytes).toBe(2 * e.kv.perRequestPerGpuBytes);
+  });
+
+  it.each([{ wf: "bf16", bytes: 2 }, { wf: "fp8", bytes: 1 }])("Qwen4 keeps its entire $wf n-gram table on one pipeline stage", ({ wf, bytes }) => {
+    const e = estimate(input(cfg, { model: "qwen4-35b-a3b", wf, gpuCount: 2, tp: 1 }));
+    expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 20.48e9 * bytes) / 2, 0);
+  });
+
+  it("keeps LongCat's 16-bit over-encoding tables on the first pipeline stage, even in INT4", () => {
+    const e = estimate(input(cfg, { model: "longcat-2.5", gpu: "b200", wf: "int4", gpuCount: 2, tp: 1 }));
+    expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 134.98e9 * 2) / 2, -3);
+  });
+
+  it.each([{ kf: "bf16", bytes: 2 }, { kf: "fp8", bytes: 1 }, { kf: "nvfp4", bytes: 0.5625 }])(
+    "MiniMax M3.1 shards GQA but keeps one $kf index key per TP rank",
+    ({ kf, bytes }) => {
+      const e = estimate(input(cfg, { model: "minimax-m3.1-flash", gpu: "b200", wf: "nvfp4", kf, gpuCount: 4 }));
+      expect(e.kv.perTokenBytes).toBe(60 * (4 * 256 + 128) * bytes);
+      expect(e.kv.perRequestPerGpuBytes).toBe(60 * (256 + 128) * bytes * 32768);
+      expect(e.kv.perRequestClusterBytes).toBe(4 * e.kv.perRequestPerGpuBytes);
+    },
+  );
+
   it("keeps embeddings at 16 bits when quantizing", () => {
     const e = estimate(input(cfg, { wf: "int4" }));
     const emb = 151936 * 5120 * 2;
@@ -109,6 +140,26 @@ describe("estimate", async () => {
     expect(v.kv.perRequestBytes).toBe(52 * perTok * 1024 + 10 * perTok * 131072);
     const z = estimate(input(cfg, { model: "gemma-3-27b", contextTokens: 131072, engine: "zml" }));
     expect(z.kv.perRequestBytes).toBe(62 * perTok * 131072);
+  });
+
+  it("Bienenelfe 1.1 shards sparse NVFP4 heads but replicates routing data, regardless of SWA precision", () => {
+    for (const kf of ["bf16", "fp8"]) {
+      const e = estimate(input(cfg, { model: "bienenelfe-1.1", kf, gpuCount: 2 }));
+      const swa = 40 * 513 * 4 * 256 * (kf === "bf16" ? 2 : 1);
+      expect(e.kv.perTokenBytes).toBe(4 * 84480 / 128);
+      expect(e.kv.perRequestBytes).toBe(swa + 4 * 660 * 32768);
+      expect(e.kv.perRequestPerGpuBytes).toBe(swa / 2 + 4 * (2 * 144 + 84) * 32768);
+      expect(e.kv.perRequestClusterBytes).toBe(2 * e.kv.perRequestPerGpuBytes);
+      expect(e.kv.groups[2].bytes).toBe(0);
+    }
+  });
+
+  it("ERNIE 5.5 retains a 128-token window only in HCA layers", () => {
+    const e = estimate(input(cfg, { model: "ernie-5.5-flash-preview", kf: "fp8", wf: "mxfp4" }));
+    expect(e.kv.perTokenBytes).toBe(37 * 512 / 128 + 6 * (512 + 64 + 68));
+    expect(e.kv.perRequestBytes).toBe(e.kv.perTokenBytes * 32768 + 37 * 128 * 512);
+    // The safetensors index includes 38.9M FP32 parameters counted at 16 bits here.
+    expect(Math.abs(e.weights.totalBytes - 165_882_599_176)).toBeLessThan(0.1e9);
   });
 
   it("linear layers: constant SSM (FP32) + conv state", () => {

@@ -211,10 +211,25 @@ const gqaFields = {
   headDimV: z.number().int().positive().optional(),
   /** Additional bytes per token per layer (indexer, etc.), independent of the KV format. */
   extraBytesPerToken: z.number().nonnegative().optional(),
+  /** A shared indexer key is replicated on every TP rank even when KV heads are sharded. */
+  replicateExtra: z.boolean().optional(),
 };
 
 const layerGroupSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("full"), ...gqaFields }),
+  z.strictObject({
+    kind: z.literal("full"),
+    ...gqaFields,
+    /** One index key per token, replicated in TP and stored at the selected KV precision. */
+    indexHeadDim: z.number().int().positive().optional(),
+    /** Read K/V from an earlier layer, without allocating a second cache. */
+    kvShared: z.boolean().optional(),
+    /** Kernel-defined storage independent of the selected KV format (Bienenelfe 1.1). */
+    fixedKv: z.strictObject({
+      bytesPerHead: z.number().positive(),
+      /** Routing keys and summaries are duplicated across tensor-parallel ranks. */
+      replicatedBytesPerToken: z.number().nonnegative(),
+    }).optional(),
+  }),
   z.strictObject({
     kind: z.literal("sliding"),
     ...gqaFields,
@@ -273,6 +288,10 @@ export const modelSchema = z.strictObject({
   tiedEmbeddings: z.boolean().default(false),
   /** Parameters kept at 16 bits in addition to embeddings (vision encoder, attention, etc.). */
   extraUnquantizedParamsB: z.number().nonnegative().default(0),
+  /** Quantizable n-gram lookup table on a single pipeline stage, included in paramsB. */
+  ngramParamsB: z.number().positive().optional(),
+  /** The n-gram table is part of extraUnquantizedParamsB and stays at 16 bits (LongCat over-encoding). */
+  ngramUnquantized: z.boolean().optional(),
   attentionHeads: z.number().int().positive(),
   /** Total decoder layers (num_hidden_layers), if different from cache-bearing layers (Mamba/MLP, NAS). */
   numLayers: z.number().int().positive().optional(),

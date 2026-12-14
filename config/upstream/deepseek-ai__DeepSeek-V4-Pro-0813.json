@@ -1,16 +1,16 @@
 {
-  "repo": "deepseek-ai/DeepSeek-V4-Pro",
-  "revision": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+  "repo": "deepseek-ai/DeepSeek-V4-Pro-0813",
+  "revision": "72e1d3230f6c080a530b0a1d46f8eb4602340597",
   "config": {
     "architectures": [
       "DeepseekV4ForCausalLM"
     ],
     "attention_bias": false,
-    "attention_dropout": 0.0,
+    "attention_dropout": 0,
     "bos_token_id": 0,
     "eos_token_id": 1,
     "expert_dtype": "fp4",
-    "hc_eps": 1e-06,
+    "hc_eps": 0.000001,
     "hc_mult": 4,
     "hc_sinkhorn_iters": 20,
     "head_dim": 512,
@@ -46,7 +46,7 @@
         128
       ]
     },
-    "rms_norm_eps": 1e-06,
+    "rms_norm_eps": 0.000001,
     "rope_scaling": {
       "beta_fast": 32,
       "beta_slow": 1,
@@ -58,7 +58,7 @@
     "routed_scaling_factor": 2.5,
     "scoring_func": "sqrtsoftplus",
     "sliding_window": 128,
-    "swiglu_limit": 10.0,
+    "swiglu_limit": 10,
     "tie_word_embeddings": false,
     "topk_method": "noaux_tc",
     "torch_dtype": "bfloat16",
@@ -128,17 +128,27 @@
       4,
       128,
       4,
+      0,
+      0,
       0
-    ]
+    ],
+    "dspark_block_size": 5,
+    "dspark_noise_token_id": 128799,
+    "dspark_target_layer_ids": [
+      58,
+      59,
+      60
+    ],
+    "dspark_markov_rank": 512
   },
   "parameterMetadata": {
     "parameters": {
-      "BF16": 2816899328,
+      "BF16": 2954820352,
       "I64": 2327040,
-      "F32": 87776414,
-      "F8_E4M3": 23169335296,
-      "I8": 1572763336704
+      "F32": 90530058,
+      "F8_E4M3": 23952621568,
+      "I8": 1623497637888
     },
-    "total": 1598839674782
+    "total": 1650497936906
   }
 }

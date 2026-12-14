@@ -215,7 +215,7 @@ export function KvBreakdown({ est, ctx, gpuCount }: { est: Estimate; ctx: number
                 {gpuCount > 1 && (
                   <td className="num">
                     {fmt.bytes(g.perGpuBytes)}
-                    {g.replication > 1 && <span className="tag tag-warn">×{g.replication} {t("répliqué", "replicated")}</span>}
+                    {g.replication > 1 && <span className="tag tag-warn">×{fmt.num(g.replication)} {t("répliqué", "replicated")}</span>}
                   </td>
                 )}
               </tr>
