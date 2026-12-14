@@ -420,8 +420,8 @@ export function estimate(input: EstimateInput): Estimate {
     // Whole layers per stage: size for the most heavily loaded rank (ceil(L / pp) layers),
     // plus its input or output embeddings (copied at both ends when tied).
     const embSide = m.tiedEmbeddings ? embBytes : embBytes / 2;
-    // Qwen4's n-gram table belongs to layer 2, so the first stage holds the whole table.
-    const ngramBytes = bytesOf((m.ngramParamsB ?? 0) * 1e9, true);
+    // Input lookup tables (Qwen4 n-grams, LongCat over-encoding) stay whole on the first stage.
+    const ngramBytes = bytesOf((m.ngramParamsB ?? 0) * 1e9, !m.ngramUnquantized);
     const body = w.bytes - embBytes - ngramBytes;
     weightsPerGpu = ((body * layersPerStage) / L + embSide + ngramBytes) / tp;
     if (m.tiedEmbeddings) replicatedBytes = embBytes;

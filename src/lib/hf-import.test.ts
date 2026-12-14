@@ -115,6 +115,7 @@ describe("convertHfConfig", async () => {
     expect(model.paramsB).toBeGreaterThan(1630);
     expect(model.paramsB).toBeLessThan(1650);
     expect(model.tags).toContain("vision");
+    expect(model.ngramParamsB).toBeCloseTo(134.98, 2);
   });
 
   it("includes resident DeepSeek Engram tables without activating all rows", () => {

@@ -290,6 +290,8 @@ export const modelSchema = z.strictObject({
   extraUnquantizedParamsB: z.number().nonnegative().default(0),
   /** Quantizable n-gram lookup table on a single pipeline stage, included in paramsB. */
   ngramParamsB: z.number().positive().optional(),
+  /** The n-gram table is part of extraUnquantizedParamsB and stays at 16 bits (LongCat over-encoding). */
+  ngramUnquantized: z.boolean().optional(),
   attentionHeads: z.number().int().positive(),
   /** Total decoder layers (num_hidden_layers), if different from cache-bearing layers (Mamba/MLP, NAS). */
   numLayers: z.number().int().positive().optional(),

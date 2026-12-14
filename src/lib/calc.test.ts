@@ -76,6 +76,11 @@ describe("estimate", async () => {
     expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 20.48e9 * bytes) / 2, 0);
   });
 
+  it("keeps LongCat's 16-bit over-encoding tables on the first pipeline stage, even in INT4", () => {
+    const e = estimate(input(cfg, { model: "longcat-2.5", gpu: "b200", wf: "int4", gpuCount: 2, tp: 1 }));
+    expect(e.weights.perGpuBytes).toBeCloseTo((e.weights.totalBytes + 134.98e9 * 2) / 2, -3);
+  });
+
   it.each([{ kf: "bf16", bytes: 2 }, { kf: "fp8", bytes: 1 }, { kf: "nvfp4", bytes: 0.5625 }])(
     "MiniMax M3.1 shards GQA but keeps one $kf index key per TP rank",
     ({ kf, bytes }) => {

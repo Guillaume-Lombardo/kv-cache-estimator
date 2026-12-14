@@ -2770,6 +2770,8 @@ models:
     hiddenSize: 8192
     vocabSize: 163840
     extraUnquantizedParamsB: 138.1
+    ngramParamsB: 134.98
+    ngramUnquantized: true
     attentionHeads: 64
     layers:
       - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 256 }

@@ -133,6 +133,8 @@ interface ParamEstimate {
   /** Routed experts (sharded through expert parallelism). */
   routed: number;
   embeddings: number;
+  /** LongCat over-encoding input tables. */
+  overEncoding: number;
 }
 
 /** Estimate parameters from dimensions (attention + MLP/MoE + linear layers). */
@@ -214,7 +216,7 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
   const overEncoding = (num(t.oe_vocab_size_ratio) ?? 0) * vocab * H;
   const total = embeddings + attention + dense + routed + sharedP + router + engram + overEncoding;
   const active = embeddings + attention + dense + routedActive + sharedP + router;
-  return { total, active, routed, embeddings };
+  return { total, active, routed, embeddings, overEncoding };
 }
 
 function isLongCat(t: Json): boolean {
@@ -582,6 +584,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     ...(tied ? { tiedEmbeddings: true } : {}),
     ...(extraUnq > 0.05 ? { extraUnquantizedParamsB: round(extraUnq, 2) } : {}),
     ...(ngramParams ? { ngramParamsB: ngramParams / 1e9 } : {}),
+    // LongCat's over-encoding tables are input lookups held by the first pipeline stage.
+    ...(!ngramParams && est.overEncoding > 0
+      ? { ngramParamsB: round(est.overEncoding / 1e9, 2), ...(extraUnq * 1e9 >= est.overEncoding ? { ngramUnquantized: true } : {}) }
+      : {}),
     attentionHeads: heads,
     ...(L > groups.reduce((a, g) => a + g.count, 0) ? { numLayers: L } : {}),
     ...(experts && est.routed > 0 ? { expertParamsB: round(ernieExperts ? ernieExperts / 1e9 : (est.routed / 1e9) * (packedExperts ? 1 : scale), 1) } : {}),
