@@ -69,6 +69,8 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
       kvBudgetTotalGiB: gib(est.memory.kvBudgetTotalBytes),
       valid: !issues.some((i) => i.severity === "error"),
       sessions: est.sessions,
+      schedulerLimit: est.schedulerLimit,
+      activeSessions: est.activeSessions,
       offloadParkedSessions: est.offload.parkedSessions,
       decodeTokPerSecSingle: perf.single.tokPerSecPerSession,
       decodeTokPerSecFullLoad: perf.full?.tokPerSecTotal ?? null,

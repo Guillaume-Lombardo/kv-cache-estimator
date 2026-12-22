@@ -127,6 +127,7 @@ export interface SizingRow {
   mode: ParallelMode;
   tp: number;
   sessions: number;
+  activeSessions: number;
   weightFormat: string;
   kvFormat: string;
   tokPerSecTotal: number | null;
@@ -188,17 +189,17 @@ export function sizeForTarget(
     for (const n of gpuCountOptions(cfg, gpu, base.model, base.engine)) {
       // Among configurations reaching the target, keep the highest aggregate throughput
       // (measured at the target concurrency, not at full capacity).
-      let best: { input: EstimateInput; sessions: number; rate: number; score: number; unverified: boolean } | null = null;
+      let best: { input: EstimateInput; sessions: number; activeSessions: number; rate: number; score: number; unverified: boolean } | null = null;
       for (const input of instanceInputs(cfg, base, gpu, n, baseGpuId)) {
         const est = estimate(input);
-        if (est.sessions < targetSessions) continue;
+        if (est.activeSessions < targetSessions) continue;
         const issues = collectIssues(input, est, cfg.weightFormats);
         if (issues.some((i) => i.severity === "error")) continue;
         // Rank configurations using unverified capabilities below verified configurations.
         const unverified = issues.some((i) => i.unverifiedParallelism);
         const rate = estimatePerf(input, est, cfg.performance).at(targetSessions).tokPerSecTotal;
         const score = unverified ? rate / 1e6 : rate;
-        if (!best || score > best.score) best = { input, sessions: est.sessions, rate, score, unverified };
+        if (!best || score > best.score) best = { input, sessions: est.sessions, activeSessions: est.activeSessions, rate, score, unverified };
       }
       if (best) {
         found = {
@@ -207,6 +208,7 @@ export function sizeForTarget(
           mode: best.input.mode,
           tp: best.input.tp,
           sessions: best.sessions,
+          activeSessions: best.activeSessions,
           weightFormat: wfId,
           kvFormat: kfId,
           tokPerSecTotal: best.rate,
@@ -223,6 +225,7 @@ export function sizeForTarget(
         mode: "tp-pp",
         tp: 1,
         sessions: 0,
+        activeSessions: 0,
         weightFormat: wfId,
         kvFormat: kfId,
         tokPerSecTotal: null,
@@ -230,7 +233,7 @@ export function sizeForTarget(
       },
     );
   }
-  return rows.sort((a, b) => (a.gpuCount ?? 1e9) - (b.gpuCount ?? 1e9) || b.sessions - a.sessions);
+  return rows.sort((a, b) => (a.gpuCount ?? 1e9) - (b.gpuCount ?? 1e9) || b.activeSessions - a.activeSessions);
 }
 
 /** Largest preset context (or model limit) that supports `targetSessions` without errors. */
@@ -238,7 +241,7 @@ export function maxContextFor(cfg: AppConfig, input: EstimateInput, targetSessio
   let best: number | null = null;
   for (const t of contextCandidates(input.model)) {
     const i = { ...input, contextTokens: t };
-    if (estimate(i).sessions >= targetSessions && isValidConfig(cfg, i)) best = t;
+    if (estimate(i).activeSessions >= targetSessions && isValidConfig(cfg, i)) best = t;
   }
   return best;
 }

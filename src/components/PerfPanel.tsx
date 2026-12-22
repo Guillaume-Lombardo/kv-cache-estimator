@@ -13,10 +13,10 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
   // Throughput/concurrency curve: powers of 4 up to the maximum session count.
   const batches = useMemo(() => {
     const out: number[] = [];
-    for (let b = 1; b < est.sessions; b *= 4) out.push(b);
-    if (est.sessions >= 1) out.push(est.sessions);
+    for (let b = 1; b < est.activeSessions; b *= 4) out.push(b);
+    if (est.activeSessions >= 1) out.push(est.activeSessions);
     return out;
-  }, [est.sessions]);
+  }, [est.activeSessions]);
   const rows = useMemo(() => batches.map((b) => p.at(b)), [batches, p]);
 
   return (
@@ -33,7 +33,7 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
         </div>
         <div className="perf-card">
           <span className="perf-label">
-            {t("Pleine charge", "Full load")} ({fmt.int(est.sessions)} sessions)
+            {t("Pleine charge", "Full load")} ({fmt.int(est.activeSessions)} {t("sessions actives", "active sessions")})
           </span>
           <strong>{p.full ? fmt.rate(p.full.tokPerSecTotal) : "—"}</strong>
           <span className="muted">
@@ -103,8 +103,8 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
               {fmt.int(est.offload.parkedSessions)} sessions
             </strong>{" "}
             {t(
-              `en réserve en plus des ${fmt.int(est.sessions)} actives. Rechargement d'une session : ≈ ${fmt.duration(est.offload.reloadMs / 1000)} via ${input.gpu.hostLinkLabel}.`,
-              `parked in addition to the ${fmt.int(est.sessions)} active ones. Reloading one session: ≈ ${fmt.duration(est.offload.reloadMs / 1000)} over ${input.gpu.hostLinkLabel}.`,
+              `en réserve en plus des ${fmt.int(est.sessions)} résidentes en KV sur GPU. Rechargement d'une session : ≈ ${fmt.duration(est.offload.reloadMs / 1000)} via ${input.gpu.hostLinkLabel}.`,
+              `parked in addition to the ${fmt.int(est.sessions)} KV-resident sessions on GPU. Reloading one session: ≈ ${fmt.duration(est.offload.reloadMs / 1000)} over ${input.gpu.hostLinkLabel}.`,
             )}
           </p>
         </>

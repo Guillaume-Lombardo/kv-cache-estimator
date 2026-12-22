@@ -599,7 +599,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
 
         {/* ------------------------------------------------ Results */}
         <section className="results" aria-label={t("Résultats", "Results")}>
-          <ResultSummary fits={est.fitsOneRequest} blocking={blocking} sessions={est.sessions}
+          <ResultSummary fits={est.fitsOneRequest} blocking={blocking} capacity={est}
             tokPerSec={perf.single.tokPerSecPerSession} pricePerGpu={s.priceUsd ?? gpu.priceUsdPerHour} gpuCount={s.gpuCount}
             targetId={loadFirst ? "sizing-panel" : "results-kpis"} loadFirst={loadFirst} />
           <div className="toolbar">
@@ -666,9 +666,10 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             <Kpi
               title={t("KV total disponible", "Total available KV")}
               value={fmt.bytes(est.memory.freeForKvTotalBytes)}
-              big={`${fmt.int(est.sessions)} session${est.sessions > 1 ? "s" : ""}${blocking ? t(" (théorique)", " (theoretical)") : ""}`}
+              big={`${fmt.int(est.activeSessions)} ${est.activeSessions === 1 ? t("session active", "active session") : t("sessions actives", "active sessions")}${blocking ? t(" (théorique)", " (theoretical)") : ""}`}
               sub={[
-                blocking ? t("capacité mémoire théorique — configuration invalide", "theoretical memory capacity — invalid configuration") : null,
+                blocking ? t("configuration invalide", "invalid configuration") : null,
+                t(`plafond du moteur ${fmt.int(est.schedulerLimit)}`, `scheduler limit ${fmt.int(est.schedulerLimit)}`),
                 est.memory.kvBudgetTotalBytes < est.memory.freeForKvTotalBytes * 0.999
                   ? t(
                       `mémoire libre physique · budget prudent ${fmt.bytes(est.memory.kvBudgetTotalBytes)} (GPU le plus chargé × ${s.gpuCount})`,
@@ -677,8 +678,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
                   : null,
                 est.sessions > 0
                   ? t(
-                      `à ${contextLabel(ctx)} · ≈ ${fmt.tokens(est.sessions * ctx)} tokens cumulés`,
-                      `at ${contextLabel(ctx)} · ≈ ${fmt.tokens(est.sessions * ctx)} tokens in total`,
+                      `${fmt.int(est.sessions)} en mémoire KV à ${contextLabel(ctx)} (≈ ${fmt.tokens(est.sessions * ctx)} tokens)`,
+                      `${fmt.int(est.sessions)} KV-resident at ${contextLabel(ctx)} (≈ ${fmt.tokens(est.sessions * ctx)} tokens)`,
                     ) + (est.offload.parkedSessions ? t(` · +${fmt.int(est.offload.parkedSessions)} en RAM CPU`, ` · +${fmt.int(est.offload.parkedSessions)} in CPU RAM`) : "")
                   : t("aucune session complète", "no complete session"),
               ]
@@ -812,8 +813,8 @@ const ASSUMPTIONS: Notice[] = [
     "Engine memory = visible memory − reserve. vLLM also takes the activation peak (tokens per step × estimated MLP width), sampler logits and a fixed runtime amount from it; SGLang takes them from the reserve.",
   ),
   notice(
-    "Sessions = ⌊mémoire libre par GPU ÷ KV par requête et par GPU⌋, toutes au contexte maximal (pire cas). L'objectif Charge et latence du dimensionnement utilise la longueur moyenne des requêtes.",
-    "Sessions = ⌊free memory per GPU ÷ KV per request per GPU⌋, all at maximum context (worst case). The Load and latency sizing objective uses the average request length.",
+    "La mémoire KV détermine combien de sessions peuvent résider au contexte choisi. Le moteur limite les sessions actives à maxNumSeqs par instance, ou par GPU en DP-attention. L'objectif Charge et latence du dimensionnement utilise la longueur moyenne des requêtes.",
+    "KV memory determines how many sessions can reside at the selected context. The scheduler caps active sessions at maxNumSeqs per instance, or per GPU with DP-attention. The Load and latency sizing objective uses the average request length.",
   ),
   notice(
     "Offload CPU : le KV déchargé ne sert qu'aux sessions en attente ou préemptées, il n'augmente pas la concurrence de décodage.",

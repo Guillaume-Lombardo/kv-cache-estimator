@@ -1,4 +1,4 @@
-import { collectIssues, estimate, runtimeDefaults, type EstimateInput, type ParallelMode } from "./calc";
+import { collectIssues, estimate, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, GpuSpec } from "./config-schema";
 import { tr } from "./i18n";
 import { estimatePerf, prefillFlops, type PerfEstimate } from "./perf";
@@ -58,8 +58,6 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   const avgInput = { ...input, contextTokens: avgTokens };
   const est = estimate(avgInput);
   const perf = estimatePerf(avgInput, est, cfg.performance);
-  const schedulers = input.mode === "dp-ep" ? n : 1;
-  const capacity = Math.min(est.sessions, runtimeDefaults(input.engine, input.gpu, input.memoryGiBOverride).maxNumSeqs * schedulers);
   const promptInput = { ...input, contextTokens: w.inputTokens };
   const promptEst = estimate(promptInput);
   const prefillFlopsPerRequest = prefillFlops(input, w.inputTokens);
@@ -68,7 +66,7 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   return {
     input,
     avgTokens,
-    capacity,
+    capacity: est.activeSessions,
     perf,
     prefillFlopsPerRequest,
     singlePrefillSeconds,
@@ -288,7 +286,7 @@ export function sizeForDeployment(
       if (best && n > best.gpus! * 1.1) break;
       for (const input of instanceInputs(cfg, base, gpu, n, options.baseGpuId)) {
         const est = estimate(input);
-        if (est.sessions < 1) continue;
+        if (est.activeSessions < 1) continue;
         const issues = collectIssues(input, est, cfg.weightFormats);
         if (issues.some((i) => i.severity === "error")) continue;
         let replicas: number, capacity: number, concurrency: number, ttftSeconds: number, itlMs: number;
@@ -305,10 +303,8 @@ export function sizeForDeployment(
           cost = plan.cost.aggregated;
           disaggregatedGpus = plan.disaggregated?.gpus ?? null;
         } else {
-          const schedulers = input.mode === "dp-ep" ? n : 1;
-          const perInstance = Math.min(est.sessions, runtimeDefaults(input.engine, gpu, input.memoryGiBOverride).maxNumSeqs * schedulers);
-          replicas = Math.ceil(target / perInstance);
-          capacity = replicas * perInstance;
+          replicas = Math.ceil(target / est.activeSessions);
+          capacity = replicas * est.activeSessions;
           concurrency = target;
           const perf = estimatePerf(input, est, cfg.performance);
           const rate = perf.at(Math.ceil(target / replicas));

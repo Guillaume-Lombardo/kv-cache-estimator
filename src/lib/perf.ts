@@ -19,7 +19,7 @@ export interface DecodePoint {
 export interface PerfEstimate {
   /** One active session. */
   single: DecodePoint;
-  /** All available sessions active. */
+  /** Maximum concurrency allowed by KV memory and the scheduler. */
   full: DecodePoint | null;
   /** Full-context prefill for one request, in seconds. */
   prefillSeconds: number;
@@ -140,7 +140,7 @@ export function estimatePerf(input: EstimateInput, est: Estimate, perf: Performa
   const prefillSeconds = prefillFlops(input) / (prefillGpus * flopsPerSec);
   return {
     single: point(1),
-    full: est.sessions >= 1 ? point(est.sessions) : null,
+    full: est.activeSessions >= 1 ? point(est.activeSessions) : null,
     prefillSeconds,
     computeLabel: label,
     instanceFlopsPerSec: n * flopsPerSec,

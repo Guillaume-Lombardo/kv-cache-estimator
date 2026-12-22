@@ -161,8 +161,13 @@ export interface Estimate {
   physicalOneRequestBytes: number;
   fitsOneRequest: boolean;
   fitsWeights: boolean;
+  /** Full-context KV residency, independent of scheduler limits. */
   sessions: number;
   sessionsPerGpu: number;
+  /** Instance-wide sequence limit (one scheduler per GPU in DP-attention). */
+  schedulerLimit: number;
+  /** Full-context sessions that can decode concurrently. */
+  activeSessions: number;
 }
 
 const LEVEL_ORDER: Record<SupportLevel, number> = { native: 0, limited: 1, unverified: 2, unsupported: 3 };
@@ -513,7 +518,9 @@ export function estimate(input: EstimateInput): Estimate {
   const fitsWeights = weightsPerGpu <= usablePerGpuBytes;
 
   const sessionsPerGpu = perRequestPerGpuBytes > 0 ? Math.floor(freeForKvPerGpuBytes / perRequestPerGpuBytes) : 0;
-  const sessions = mode === "dp-ep" ? sessionsPerGpu * n : sessionsPerGpu;
+  const schedulers = mode === "dp-ep" ? n : 1;
+  const sessions = sessionsPerGpu * schedulers;
+  const schedulerLimit = runtimeDefaults(engine, gpu, input.memoryGiBOverride).maxNumSeqs * schedulers;
 
   // --- CPU offload
   const offloadTotal = engine.features.kvOffload !== false ? (input.offloadGiBPerGpu ?? 0) * GIB * n : 0;
@@ -551,6 +558,8 @@ export function estimate(input: EstimateInput): Estimate {
     fitsOneRequest: fitsWeights && sessions >= 1,
     sessions,
     sessionsPerGpu,
+    schedulerLimit,
+    activeSessions: Math.min(sessions, schedulerLimit),
   };
 }
 

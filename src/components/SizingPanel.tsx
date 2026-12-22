@@ -55,7 +55,7 @@ export function SizingPanel({ config, input, workload, priceUsd, onChange, onApp
           <input id="target" type="number" min={1} max={100000} value={target} onChange={(e) => onTargetChange(Math.max(1, Math.ceil(Number(e.target.value) || 1)))} />
           <span>{t("au contexte courant", "at current context")} <strong>{contextLabel(input.contextTokens)}</strong></span>
         </label>
-        <p className="hint">{t("Pire cas : sessions au contexte maximal, réparties entre des répliques identiques. TTFT : prefill d'un contexte entier ; ITL et coût par token : décodage à la concurrence demandée, sans SLO ni trafic imposés.", "Worst case: full-context sessions shared across identical replicas. TTFT: prefill of a full context; ITL and token cost: decoding at the requested concurrency, without SLOs or an imposed arrival rate.")}</p>
+        <p className="hint">{t("Chaque réplique sert des sessions au contexte maximal, dans les limites du KV et du moteur. TTFT : prefill d'un contexte entier ; ITL et coût par token : décodage à la concurrence demandée, sans SLO ni trafic imposés.", "Each replica serves full-context sessions up to its KV and scheduler limits. TTFT: prefill of a full context; ITL and token cost: decoding at the requested concurrency, without SLOs or an imposed arrival rate.")}</p>
       </>}
       {!loadFirst && analysis}
       <h3>{t("Cartes pour cet objectif", "Cards for this objective")}</h3>

@@ -739,7 +739,7 @@ input[type="range"].range-error {
 }
 .srow {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 70px 100px;
+  grid-template-columns: 44px minmax(0, 1fr) 16ch 100px;
   gap: 10px;
   align-items: center;
   border: 0;
@@ -792,7 +792,7 @@ input[type="range"].range-error {
 }
 @media (max-width: 520px) {
   .srow {
-    grid-template-columns: 40px minmax(0, 1fr) 56px;
+    grid-template-columns: 40px minmax(0, 1fr) 16ch;
   }
   .skv {
     display: none;

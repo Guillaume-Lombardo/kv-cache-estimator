@@ -40,6 +40,16 @@ describe("scenario comparison", async () => {
   const compare = (...scenarios: ReturnType<typeof scenario>[]) => compareScenarios(cfg, cfg.models, scenarios, "en");
   const value = (c: ReturnType<typeof compare>, id: string, i = 0) => c.rows.find((r) => r.id === id)!.values[i];
 
+  it("distinguishes KV residency from active sessions and prices the scheduled batch", () => {
+    const c = compare(scenario({ model: "qwen3-8b", gpu: "a100-80", n: "1", tp: "1", ctx: "1024", usd: "2" }));
+    expect(value(c, "sessions")).toBe(386);
+    expect(value(c, "scheduler-limit")).toBe(256);
+    expect(value(c, "active-sessions")).toBe(256);
+    const rate = c.columns[0].perf!.at(256).tokPerSecTotal;
+    expect(value(c, "full-throughput")).toBe(rate);
+    expect(value(c, "token-cost")).toBeCloseTo(2e6 / (3600 * rate));
+  });
+
   it("marks changed configuration rows and retains equal rows for filtering", () => {
     const c = compare(scenario(), scenario({ gpu: "h200" }), scenario({ gpu: "mi300x" }));
     expect(c.rows.find((r) => r.id === "cards")).toMatchObject({ configuration: true, different: true });
