@@ -108,7 +108,7 @@ export function ComparePanel({
                 <th scope="row">{t(...r.label)}</th>
                 {columns.map((d, i) => (
                   <td key={i} className={r.best.includes(i) ? "compare-best" : !d.valid ? "muted" : undefined} title={r.best.includes(i) ? t("Meilleure valeur", "Best value") : !d.valid ? t("Configuration indisponible ou invalide : exclue du classement", "Unavailable or invalid configuration: excluded from ranking") : undefined}>
-                    {!d.input ? t("indisponible", "unavailable") : <>{cell(r.values[i], r.format)}{r.id === "sessions" && !d.valid ? t(" (invalide)", " (invalid)") : ""}</>}
+                    {!d.input ? t("indisponible", "unavailable") : <>{cell(r.values[i], r.format)}{(r.id === "sessions" || r.id === "active-sessions") && !d.valid ? t(" (invalide)", " (invalid)") : ""}</>}
                   </td>
                 ))}
               </tr>

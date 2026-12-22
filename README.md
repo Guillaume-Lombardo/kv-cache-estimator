@@ -67,7 +67,7 @@ Unknown identifiers return HTTP 400 (exit code 2 for the CLI). The interface ins
 
 ## How it works
 
-Each GPU's memory is split the way the engine splits it. Sessions are whatever KV fits in the rest:
+Each GPU's memory is split the way the engine splits it. KV memory determines how many sessions can stay resident. The scheduler sets an additional limit on simultaneous decoding.
 
 ```mermaid
 flowchart LR
@@ -76,7 +76,9 @@ flowchart LR
   B --> W["Weights<br/>params × bits ÷ TP, PP, EP"]
   B --> O["Runtime overhead<br/>activation peak, logits,<br/>CUDA graphs"]
   B --> K["KV pool"]
-  K --> S["Sessions =<br/>KV pool ÷ KV per request"]
+  K --> S["KV-resident sessions<br/>per scheduler"]
+  S --> A["Active sessions<br/>smaller of the two limits"]
+  L["Scheduler limit<br/>maxNumSeqs"] --> A
 ```
 
 vLLM pays the runtime overhead from its budget. SGLang's `--mem-fraction-static` covers weights and KV only, so the overhead must fit in the reserve.

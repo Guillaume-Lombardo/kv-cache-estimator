@@ -79,7 +79,9 @@ export function compareScenarios(config: AppConfig, models: ModelSpec[], scenari
   row("weights", ["Poids du modèle", "Model weights"], "bytes", (c) => c.est!.weights.totalBytes, "lower");
   row("kv-request", ["KV par requête", "KV per request"], "bytes", (c) => c.est!.kv.perRequestBytes, "lower");
   row("kv-available", ["KV disponible", "Available KV"], "bytes", (c) => c.est!.memory.freeForKvTotalBytes, "higher");
-  row("sessions", ["Sessions", "Sessions"], "int", (c) => c.est!.sessions, "higher");
+  row("sessions", ["Sessions résidentes en KV", "KV-resident sessions"], "int", (c) => c.est!.sessions, "higher");
+  row("scheduler-limit", ["Plafond du moteur", "Scheduler limit"], "int", (c) => c.est!.schedulerLimit);
+  row("active-sessions", ["Sessions actives", "Active sessions"], "int", (c) => c.est!.activeSessions, "higher");
   row("single-throughput", ["Débit 1 session", "1-session throughput"], "rate", (c) => c.perf!.single.tokPerSecPerSession, "higher");
   row("full-throughput", ["Débit agrégé", "Aggregate throughput"], "rate", (c) => c.perf!.full?.tokPerSecTotal ?? null, "higher");
   row("gpus", ["GPUs au total / instance", "Total GPUs / instance"], "int", (c) => c.input!.gpuCount, "lower");

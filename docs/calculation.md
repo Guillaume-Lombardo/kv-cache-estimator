@@ -30,7 +30,7 @@ Format, context and capacity errors do not hide a size: they do not depend on th
 
 ## Results and limitations
 
-The main indicators show model weights (total and per GPU), logical and replicated KV per request, model plus one KV cache, free KV memory in GiB, and concurrent sessions. Other panels provide:
+The main indicators show model weights (total and per GPU), logical and replicated KV per request, model plus one KV cache, free KV memory in GiB, KV-resident sessions, the scheduler limit and active sessions. Other panels provide:
 
 - Per-layer KV details, sessions at each context step and an indicative `vllm serve` command.
 - Estimated per-session and aggregate throughput, prefill time, memory/compute limits and CPU offload.
@@ -41,6 +41,12 @@ The main indicators show model weights (total and per GPU), logical and replicat
 Unsupported options are disabled with a reason on hover. Limited or unverified options remain selectable with warnings. Format choices adjust when switching model, GPU or engine, with a notice explaining the fallback. Loading a link also reports corrected identifiers, GPU counts, TP, context, formats, modes and numeric inputs; imported models are resolved from browser storage first. The API and CLI expose the same nonblocking corrections as `adjustments` while continuing to reject unknown identifiers. Warnings are ordered by severity.
 
 Any blocking error marks the configuration invalid. The UI retains theoretical memory figures but removes success indicators. Invalid configurations are excluded from sizing recommendations and comparison winners.
+
+### Session counts in JSON exports, the API and the CLI
+
+`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests.
+
+For example, `pnpm run estimate eng=vllm model=qwen3-8b gpu=a100-80 n=1 ctx=1024 in=1023 out=1` gives 386 resident sessions and a scheduler limit of 256. Up to 256 sessions can decode at once. A target of 300 requires two one-GPU replicas with a combined active capacity of 512.
 
 ## Calculation model
 
@@ -54,7 +60,8 @@ Any blocking error marks the configuration invalid. The UI retains theoretical m
 - PP uses whole layers and sizes for the most heavily loaded stage: ceil(layers / PP), selecting the most expensive cache layers because exact ordering is unknown. Input/output embeddings are included; tied embeddings are copied at both ends. PP greater than the decoder layer count is invalid.
 - DP-attention + EP shards only routed experts (`expertParamsB`). All non-expert tensors remain on every GPU at their respective precisions. Unknown expert parameter counts block capacity validation. Each request resides on one GPU.
 - Usable memory per GPU = visible memory − reserve − runtime overhead when the engine budget includes it (vLLM). Runtime overhead = max(activation peak, sampler logits) + fixed runtime memory + CUDA graphs. The activation peak covers one scheduling step of `maxNumBatchedTokens` tokens: the gated MLP's gate/up and activated outputs (3 × width × 2 bytes per token, sharded by TP) plus a few hidden-size buffers. The MLP width comes from the parameters per decoder layer (active experts for MoE). Sampler logits are `maxNumSeqs` × vocabulary × 4 bytes. A measured value from the engine's startup log can replace the estimate.
-- Sessions = floor((usable memory on the limiting GPU - its weights) / its KV per request). DP-attention sums the per-GPU session counts. Every session uses its full selected context; prefix reuse is ignored.
+- KV-resident sessions = floor((usable memory on the limiting GPU − its weights) / its KV per request). DP-attention sums the per-GPU counts. Each session uses the full selected context without prefix reuse. The memory bar and cumulative token count reflect this capacity.
+- Active sessions = min(KV-resident sessions, scheduler limit). TP×PP shares one scheduler. DP-attention has one scheduler per GPU, so the instance limit is GPU count × `maxNumSeqs`. Full-load decode throughput and its comparison cost use active sessions.
 - Total physical free KV memory = total usable memory - physical weights, including replicas. A separate conservative budget multiplies the limiting GPU's free memory by GPU count. This budget drives session capacity and is shown when it differs from physical free memory.
 - Model plus one KV reports physical usage, including replication. Its fit verdict uses the limiting GPU; a logical sum is also shown when different.
 - Recommendations exclude blocking format, parallelism, context and capacity errors. A visible-memory override applies only to its original GPU type.

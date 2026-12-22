@@ -7,7 +7,7 @@ import { fetchHfModel, HfFetchError } from "./hf-fetch";
 import { localize } from "./i18n";
 import { parseConfigFile } from "./load-config";
 import { estimatePerf } from "./perf";
-import { maxContextFor } from "./planning";
+import { maxContextFor, sizeForTarget } from "./planning";
 import { buildReport, unknownIdentifiers } from "./report";
 import { resolveScenario, scenarioFromQuery, scenarioToQuery, type QueryParams, type Workload } from "./scenario";
 import { analyzeWorkload, instanceLoad, sizeForWorkload, sizeForDeployment, sortSizingRows } from "./workload";
@@ -323,6 +323,61 @@ describe("workload validity", async () => {
   });
 });
 
+describe("session capacity", async () => {
+  const cfg = await load();
+  const scenario = scenarioFromQuery(cfg, cfg.models, {
+    eng: "vllm", model: "qwen3-8b", gpu: "a100-80", n: "1", ctx: "1024", in: "1023", out: "1",
+  }).scenario;
+  const input = resolveScenario(cfg, cfg.models, scenario, "en")!;
+
+  it("keeps the KV count but reports full load at the engine limit", () => {
+    const est = estimate(input);
+    const perf = estimatePerf(input, est, cfg.performance);
+    expect(est).toMatchObject({ sessions: 386, sessionsPerGpu: 386, schedulerLimit: 256, activeSessions: 256 });
+    expect(perf.full).toEqual(perf.at(256));
+    const report = buildReport(cfg, cfg.models, scenario, "en")!;
+    expect(report.results).toMatchObject({
+      sessions: 386, schedulerLimit: 256, activeSessions: 256, decodeTokPerSecFullLoad: perf.at(256).tokPerSecTotal,
+    });
+    expect(report.workload.capacityPerInstance).toBe(256);
+  });
+
+  it("requires replicas for 300 sessions even with more TP or PP GPUs", () => {
+    const cards = { ...cfg, gpus: [input.gpu] };
+    const base = { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id };
+    expect(maxContextFor(cfg, input, 300)).toBeNull();
+    expect(sizeForTarget(cards, base, 300)[0].gpuCount).toBeNull();
+    const [plan] = sizeForDeployment(cards, base, scenario.workload, { objective: "sessions", targetSessions: 300 });
+    expect(plan).toMatchObject({ gpuCount: 1, replicas: 2, gpus: 2, concurrency: 300, capacity: 512 });
+  });
+
+  it("allows one scheduler per DP-attention GPU and one per TP instance", () => {
+    const model = cfg.models.find((m) => m.id === "qwen3-30b-a3b-2507")!;
+    const dp = { ...input, model, gpuCount: 2, mode: "dp-ep" as const, contextTokens: 512 };
+    const est = estimate(dp);
+    expect(est.sessions).toBeGreaterThan(512);
+    expect(est).toMatchObject({ schedulerLimit: 512, activeSessions: 512 });
+    expect(estimatePerf(dp, est, cfg.performance).full?.batch).toBe(512);
+    expect(estimate({ ...dp, mode: "tp-pp", tp: 2 }).activeSessions).toBe(256);
+  });
+
+  it("chooses the scheduler tier using visible memory even with measured overhead", () => {
+    const gpu = cfg.gpus.find((g) => g.id === "h100")!;
+    expect(estimate({ ...input, gpu }).schedulerLimit).toBe(1024);
+    expect(estimate({ ...input, gpu, memoryGiBOverride: 64, overheadGiBOverride: 1 }).schedulerLimit).toBe(256);
+  });
+
+  it("keeps memory-limited full load separate from average request capacity", () => {
+    const report = buildReport(cfg, cfg.models, { ...scenario, ctx: 32768 }, "en")!;
+    expect(report.results).toMatchObject({ sessions: 12, schedulerLimit: 256, activeSessions: 12 });
+    expect(report.workload.capacityPerInstance).toBe(256);
+    const tiny = { ...input, memoryGiBOverride: 8 };
+    const est = estimate(tiny);
+    expect(est.activeSessions).toBe(0);
+    expect(estimatePerf(tiny, est, cfg.performance).full).toBeNull();
+  });
+});
+
 // Both entry paths use one replica-aware sizing table; legacy report fields stay intact.
 describe("unified deployment sizing", async () => {
   const cfg = await load();
@@ -336,7 +391,7 @@ describe("unified deployment sizing", async () => {
     expect(r.replicas).toBeGreaterThan(1);
     expect(r.capacity).toBeGreaterThanOrEqual(1000);
     expect(r.gpus).toBe(r.replicas * r.gpuCount!);
-    const perInstance = estimate({ ...input, gpuCount: r.gpuCount!, tp: r.tp, mode: r.mode }).sessions;
+    const perInstance = estimate({ ...input, gpuCount: r.gpuCount!, tp: r.tp, mode: r.mode }).activeSessions;
     expect(r.replicas * perInstance).toBeGreaterThanOrEqual(1000);
     expect(r.cost!.usdPerHour).toBe(r.gpus! * 2);
     expect(r.cost!.usdPerMillionOutput).toBeGreaterThan(0);
@@ -349,7 +404,7 @@ describe("unified deployment sizing", async () => {
     expect(r.gpuCount).toBe(5);
     expect(r.tp).toBe(1);
     expect(r.capacity).toBeGreaterThanOrEqual(32);
-    const alternatives = [1, 2, 4, 8].map((tp) => tp * Math.ceil(32 / estimate({ ...input, gpuCount: tp, tp }).sessions));
+    const alternatives = [1, 2, 4, 8].map((tp) => tp * Math.ceil(32 / estimate({ ...input, gpuCount: tp, tp }).activeSessions));
     expect(Math.min(...alternatives)).toBeGreaterThan(r.gpus!);
   });
 

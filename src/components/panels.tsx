@@ -110,7 +110,7 @@ export function MemoryBar({ est, gpuCount }: { est: Estimate; gpuCount: number }
   const segs = [
     { key: "weights", label: t("Poids", "Weights"), bytes: Math.min(est.weights.perGpuBytes, Math.max(0, est.memory.usablePerGpuBytes)) },
     { key: "overflow", label: t("Dépassement", "Overflow"), bytes: overflow },
-    { key: "kv", label: `KV (${fmt.int(est.sessionsPerGpu)} session${est.sessionsPerGpu > 1 ? "s" : ""})`, bytes: kvUsed },
+    { key: "kv", label: `${t("KV résident", "Resident KV")} (${fmt.int(est.sessionsPerGpu)} session${est.sessionsPerGpu > 1 ? "s" : ""})`, bytes: kvUsed },
     { key: "free", label: t("Libre (< 1 session)", "Free (< 1 session)"), bytes: free },
     {
       key: "overhead",
@@ -258,12 +258,13 @@ export function SessionsChart({
   onPick: (t: number) => void;
 }) {
   const { t, fmt } = usePrefs();
-  const max = Math.max(1, ...rows.map((r) => r.e.sessions));
+  const max = Math.max(1, ...rows.map((r) => r.e.activeSessions));
   // Logarithmic scale: session counts vary by roughly 100x between 8k and 1M.
   const w = (n: number) => (n <= 0 ? 0 : (Math.log10(n + 1) / Math.log10(max + 1)) * 100);
   return (
     <div>
       <h3>{t("Sessions selon le contexte", "Sessions by context")}</h3>
+      <p className="hint">{t("Sessions actives / résidentes en mémoire KV. La barre indique les sessions actives.", "Active / KV-resident sessions. The bar shows active sessions.")}</p>
       <div className="sessions">
         {rows.map((r) => (
           <button
@@ -274,9 +275,9 @@ export function SessionsChart({
           >
             <span className="slabel">{contextLabel(r.t)}</span>
             <span className="sbar">
-              <span style={{ width: `${w(r.e.sessions)}%` }} />
+              <span style={{ width: `${w(r.e.activeSessions)}%` }} />
             </span>
-            <span className="sval">{fmt.int(r.e.sessions)}</span>
+            <span className="sval">{fmt.int(r.e.activeSessions)} / {fmt.int(r.e.sessions)}</span>
             <span className="skv muted">{fmt.bytes(r.e.kv.perRequestBytes)}/req.</span>
           </button>
         ))}

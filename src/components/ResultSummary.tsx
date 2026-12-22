@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Estimate } from "@/lib/calc";
 import { usePrefs } from "./Prefs";
 
 /** Observe presentation only; scenario state remains in the estimator. */
-export function ResultSummary({ fits, blocking, sessions, tokPerSec, pricePerGpu, gpuCount, targetId, loadFirst }: {
+export function ResultSummary({ fits, blocking, capacity, tokPerSec, pricePerGpu, gpuCount, targetId, loadFirst }: {
   fits: boolean;
   blocking: boolean;
-  sessions: number;
+  capacity: Pick<Estimate, "activeSessions" | "schedulerLimit" | "sessions">;
   tokPerSec: number;
   pricePerGpu?: number;
   gpuCount: number;
@@ -38,7 +39,10 @@ export function ResultSummary({ fits, blocking, sessions, tokPerSec, pricePerGpu
         <span className={blocking || !fits ? "lim-un" : "summary-good"}>
           {blocking ? t("✕ Invalide", "✕ Invalid") : fits ? t("✓ Ça tient", "✓ Fits") : t("✕ Ne tient pas", "✕ Does not fit")}
         </span>
-        <span><strong>{fmt.int(sessions)}</strong> {t("sessions", "sessions")}{blocking && "*"}</span>
+        <span>
+          <strong>{fmt.int(capacity.activeSessions)}</strong> {t("actives", "active")}{blocking && "*"}
+          <small>{fmt.int(capacity.sessions)} KV · {t("plafond", "limit")} {fmt.int(capacity.schedulerLimit)}</small>
+        </span>
         <span><strong>{fmt.rate(tokPerSec)}</strong><small>{t("1 session · estimé", "1 session · estimated")}{blocking && "*"}</small></span>
         <span><strong>{pricePerGpu === undefined ? "—" : fmt.num(pricePerGpu * gpuCount)} $/h</strong><small>{t("configuration", "configuration")}</small></span>
         {blocking && <small className="summary-warning">{t("* Théorique · configuration invalide", "* Theoretical · invalid configuration")}</small>}
