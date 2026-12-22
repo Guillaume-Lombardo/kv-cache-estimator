@@ -44,7 +44,7 @@ Any blocking error marks the configuration invalid. The UI retains theoretical m
 
 ### Session counts in JSON exports, the API and the CLI
 
-`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests.
+`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The scheduler limit models `maxNumSeqs` only. A lower vLLM token budget per step (`mbt`) can further restrict decoding, so throughput may be optimistic in that case. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests.
 
 For example, `pnpm run estimate eng=vllm model=qwen3-8b gpu=a100-80 n=1 ctx=1024 in=1023 out=1` gives 386 resident sessions and a scheduler limit of 256. Up to 256 sessions can decode at once. A target of 300 requires two one-GPU replicas with a combined active capacity of 512.
 

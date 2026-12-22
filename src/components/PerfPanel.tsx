@@ -103,8 +103,8 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
               {fmt.int(est.offload.parkedSessions)} sessions
             </strong>{" "}
             {t(
-              `en réserve en plus des ${fmt.int(est.activeSessions)} actives. Rechargement d'une session : ≈ ${fmt.duration(est.offload.reloadMs / 1000)} via ${input.gpu.hostLinkLabel}.`,
-              `parked in addition to the ${fmt.int(est.activeSessions)} active ones. Reloading one session: ≈ ${fmt.duration(est.offload.reloadMs / 1000)} over ${input.gpu.hostLinkLabel}.`,
+              `en réserve en plus des ${fmt.int(est.sessions)} résidentes en KV sur GPU. Rechargement d'une session : ≈ ${fmt.duration(est.offload.reloadMs / 1000)} via ${input.gpu.hostLinkLabel}.`,
+              `parked in addition to the ${fmt.int(est.sessions)} KV-resident sessions on GPU. Reloading one session: ≈ ${fmt.duration(est.offload.reloadMs / 1000)} over ${input.gpu.hostLinkLabel}.`,
             )}
           </p>
         </>
