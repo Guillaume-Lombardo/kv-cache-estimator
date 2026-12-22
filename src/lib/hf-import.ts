@@ -578,6 +578,13 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   if (metaParams && nativeFmt.format !== "bf16" && nativeFmt.format !== "fp16") {
     const bf16 = ((num(metaParams.BF16) ?? 0) + (num(metaParams.F16) ?? 0) + (num(metaParams.F32) ?? 0)) / 1e9;
     extraUnq = Math.max(0, bf16 - est.embeddings / 1e9);
+  } else if (gdp && q && t.expert_dtype === "mxfp4" && typeof t.hybrid_override_pattern === "string") {
+    // Nano stores GDP projections (including beta and decay), latent MoE
+    // projections and routers without MXFP8 scales, so they stay in BF16.
+    const gates = H * Number(gdp.n_v_heads) * (Number(gdp.num_householder) + 1);
+    const moeLayers = [...t.hybrid_override_pattern].filter((c) => c === "E").length;
+    const latentAndRouter = H * (2 * (num(t.moe_latent_size) ?? 0) + experts);
+    extraUnq = (linearCount * (linearParamsPerLayer + gates) + moeLayers * latentAndRouter) / 1e9;
   }
 
   // --- Context

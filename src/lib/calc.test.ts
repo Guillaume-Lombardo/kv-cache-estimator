@@ -168,6 +168,11 @@ describe("estimate", async () => {
     }
   });
 
+  it("keeps Nano GDP and latent projections in BF16 alongside MXFP4 experts", () => {
+    const e = estimate(input(cfg, { model: "mistral-5-nano", wf: "mxfp4", gpu: "b200" }));
+    expect(e.weights.totalBytes / 1e9).toBeCloseTo(56.7, 1);
+  });
+
   it("ERNIE 5.5 retains a 128-token window only in HCA layers", () => {
     const e = estimate(input(cfg, { model: "ernie-5.5-flash-preview", kf: "fp8", wf: "mxfp4" }));
     expect(e.kv.perTokenBytes).toBe(37 * 512 / 128 + 6 * (512 + 64 + 68));

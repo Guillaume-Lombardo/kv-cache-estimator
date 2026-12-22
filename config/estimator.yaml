@@ -917,6 +917,7 @@ models:
     attentionHeads: 16
     numLayers: 72
     expertParamsB: 90.2
+    extraUnquantizedParamsB: 2.15
     layers:
       - { kind: linear, count: 32, ssmElements: 196608, convElements: 50688, label: Gated DeltaProduct }
       - { kind: full, count: 8, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true }
