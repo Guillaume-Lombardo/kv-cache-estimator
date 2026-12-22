@@ -154,6 +154,20 @@ describe("estimate", async () => {
     }
   });
 
+  it.each([
+    ["mistral-5-nano", 8, 32, 24],
+    ["mistral-5-flash", 12, 40, 40],
+  ] as const)("%s replicates MQA and DSA keys, shards constant GDP state", (model, attention, recurrent, heads) => {
+    const state = recurrent * heads * (128 * 64 * 4 + 3 * (128 + 3 * (128 + 64)) * 2);
+    for (const kf of ["fp8", "bf16"]) {
+      const e = estimate(input(cfg, { model, kf, wf: "mxfp4", gpu: "b200", gpuCount: 2 }));
+      const token = attention * (512 * (kf === "fp8" ? 1 : 2) + 132);
+      expect(e.kv.perTokenBytes).toBe(token);
+      expect(e.kv.constantBytes).toBe(state);
+      expect(e.kv.perRequestPerGpuBytes).toBe(32768 * token + state / 2);
+    }
+  });
+
   it("ERNIE 5.5 retains a 128-token window only in HCA layers", () => {
     const e = estimate(input(cfg, { model: "ernie-5.5-flash-preview", kf: "fp8", wf: "mxfp4" }));
     expect(e.kv.perTokenBytes).toBe(37 * 512 / 128 + 6 * (512 + 64 + 68));

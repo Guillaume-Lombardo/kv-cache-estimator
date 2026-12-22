@@ -62,6 +62,11 @@ function fromMistralParams(p: Json): Json {
   const kvSharing = obj(p.kv_sharing);
   const quantization = obj(p.quantization);
   return {
+    gdp: p.gdp,
+    hybrid_override_pattern: p.gdp ? p.hybrid_layer_pattern : undefined,
+    moe_latent_size: moe?.expert_latent_dim,
+    mlp_hidden_act: p.ffn_type === "squared_relu" ? "relu2" : undefined,
+    expert_dtype: obj(p.converted)?.PackMxfp4RoutedExperts ? "mxfp4" : undefined,
     hidden_size: p.dim,
     num_hidden_layers: p.n_layers,
     num_attention_heads: p.n_heads,
@@ -289,7 +294,29 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   // --- Linear layers
   let linearCount = 0;
   let linearParamsPerLayer = 0;
-  if (typeof t.hybrid_override_pattern === "string") {
+  const gdp = obj(t.gdp);
+  if (gdp && typeof t.hybrid_override_pattern === "string") {
+    // Mistral 5: each Householder step adds K and V channels to the convolution,
+    // but all steps update a single recurrent matrix per value head.
+    const pattern = [...t.hybrid_override_pattern];
+    const h = Number(gdp.n_v_heads);
+    const k = Number(gdp.qk_head_dim);
+    const v = Number(gdp.v_head_dim);
+    const keys = Number(gdp.n_qk_heads) * k;
+    const channels = keys + Number(gdp.num_householder) * (keys + h * v);
+    linearCount = pattern.filter((c) => c === "M").length;
+    linearParamsPerLayer = H * (channels + 2 * h * v);
+    ssmStateBytes = 4;
+    groups.push({
+      kind: "linear", count: linearCount, ssmElements: h * k * v,
+      convElements: channels * (Number(gdp.conv_kernel_size) - 1), label: "Gated DeltaProduct",
+    });
+    const index = Number(t.index_head_dim);
+    groups.push({
+      ...gqa(pattern.filter((c) => c === "*").length, kvHeads, headDim),
+      extraBytesPerToken: index + 4 * (index / 128), replicateExtra: true,
+    });
+  } else if (typeof t.hybrid_override_pattern === "string") {
     // Nemotron-H: M = Mamba-2, * = attention, E/- = MLP / MoE.
     const p = t.hybrid_override_pattern;
     linearCount = [...p].filter((c) => c === "M").length;
@@ -544,7 +571,9 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   }
 
   // --- Native format
-  const nativeFmt = detectNativeFormat(q && t.expert_dtype ? { ...q, expert_dtype: t.expert_dtype } : q, t.torch_dtype ?? t.dtype ?? cfg.torch_dtype ?? cfg.dtype);
+  const nativeFmt = t.gdp && t.expert_dtype === "mxfp4"
+    ? { format: "mxfp4", nonExpertBits: q ? 8.25 : 16 }
+    : detectNativeFormat(q && t.expert_dtype ? { ...q, expert_dtype: t.expert_dtype } : q, t.torch_dtype ?? t.dtype ?? cfg.torch_dtype ?? cfg.dtype);
   let extraUnq = 0;
   if (metaParams && nativeFmt.format !== "bf16" && nativeFmt.format !== "fp16") {
     const bf16 = ((num(metaParams.BF16) ?? 0) + (num(metaParams.F16) ?? 0) + (num(metaParams.F32) ?? 0)) / 1e9;
