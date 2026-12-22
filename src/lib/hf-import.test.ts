@@ -28,6 +28,11 @@ describe("convertHfConfig", async () => {
     expect(model.paramsB).toBeLessThan(ref.paramsB * 1.05);
   });
 
+  it("keeps Nano's unscaled GDP and MoE projections in BF16 on import", () => {
+    const json = JSON.parse(readFileSync(path.join(upstream, "mistralai__NemoChonk-Nano-95B-A7B-Preview.json"), "utf8"));
+    expect(convertHfConfig(json).model.extraUnquantizedParamsB).toBe(2.15);
+  });
+
   it("estimates parameters from a raw config.json (Qwen3-8B ≈ 8.19 B)", () => {
     const json = JSON.parse(readFileSync(path.join(upstream, "Qwen__Qwen3-8B.json"), "utf8"));
     const { model, paramsSource } = convertHfConfig(json.config, { source: "Qwen/Qwen3-8B" });
