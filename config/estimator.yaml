@@ -905,6 +905,57 @@ gpus:
 # -----------------------------------------------------------------------------
 models:
   # ================================================================ Mistral AI
+  - id: mistral-5-nano
+    name: Mistral 5 Nano Preview (95B-A7B)
+    family: Mistral AI
+    source: mistralai/NemoChonk-Nano-95B-A7B-Preview
+    revision: 001e8a39c5a0559a4da5683056bcc5547f0a2a18
+    paramsB: 95.2
+    activeParamsB: 6.7
+    hiddenSize: 3072
+    vocabSize: 262144
+    attentionHeads: 16
+    numLayers: 72
+    expertParamsB: 90.2
+    extraUnquantizedParamsB: 2.15
+    layers:
+      - { kind: linear, count: 32, ssmElements: 196608, convElements: 50688, label: Gated DeltaProduct }
+      - { kind: full, count: 8, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true }
+    maxContext: 1048576
+    nativeWeightFormat: mxfp4
+    nativeNonExpertBitsPerParam: 8.25
+    officialWeightFormats: [mxfp4]
+    ssmStateBytes: 4
+    tags: [moe, vision, hybrid]
+    notes:
+      - { fr: "NemoChonk • décodeur texte seul, hors vision et prédiction multi-token. Checkpoint complet : 63.28 Go. Le fork vLLM de Mistral utilise le cache FP8 par défaut.", en: "NemoChonk • text decoder only, excluding vision and multi-token prediction. Full checkpoint: 63.28 GB. Mistral’s vLLM fork defaults to FP8 KV." }
+    confidence: medium
+
+  - id: mistral-5-flash
+    name: Mistral 5 Flash Preview (422B-A24B)
+    family: Mistral AI
+    source: mistralai/NemoChonk-Flash-422B-A24B-Preview
+    revision: 5941d164b2d55751022d52304750b9878eafac29
+    paramsB: 422.1
+    activeParamsB: 24.1
+    hiddenSize: 5632
+    vocabSize: 262144
+    attentionHeads: 32
+    numLayers: 92
+    expertParamsB: 405.9
+    layers:
+      - { kind: linear, count: 40, ssmElements: 327680, convElements: 84480, label: Gated DeltaProduct }
+      - { kind: full, count: 12, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true }
+    maxContext: 1048576
+    nativeWeightFormat: mxfp4
+    nativeNonExpertBitsPerParam: 16
+    officialWeightFormats: [mxfp4]
+    ssmStateBytes: 4
+    tags: [moe, vision, hybrid]
+    notes:
+      - { fr: "NemoChonk • décodeur texte seul, hors vision et prédiction multi-token. Checkpoint complet : 258.26 Go. Le fork vLLM de Mistral utilise le cache FP8 par défaut.", en: "NemoChonk • text decoder only, excluding vision and multi-token prediction. Full checkpoint: 258.26 GB. Mistral’s vLLM fork defaults to FP8 KV." }
+    confidence: medium
+
   - id: mistral-large-4
     name: Mistral Large 4 (1T-A52B)
     family: Mistral AI
@@ -2370,6 +2421,30 @@ models:
     tags: [moe, hybrid]
     notes:
       - { fr: "Hybride Mamba-2 / Transformer, LatentMoE (512 experts). États SSM en FP32 (mamba_ssm_cache_dtype). 1M annoncé par NVIDIA.", en: "Hybrid Mamba-2 / Transformer, LatentMoE (512 experts). SSM states in FP32 (mamba_ssm_cache_dtype). 1M advertised by NVIDIA." }
+
+  - id: nemotron-cascade-3
+    name: Nemotron Labs Cascade 3 (30B-A3B)
+    family: NVIDIA
+    source: nvidia/Nemotron-Labs-Cascade-3-30B-A3B
+    revision: 23c98627bbd8895ab66fa8fc4d489e54a0999ffa
+    paramsB: 31.58
+    activeParamsB: 3.6
+    hiddenSize: 2688
+    vocabSize: 131072
+    attentionHeads: 32
+    numLayers: 52
+    expertParamsB: 29.4
+    layers:
+      - { kind: linear, count: 23, ssmElements: 524288, convElements: 18432, label: { fr: Mamba-2 (état constant), en: Mamba-2 (constant state) } }
+      - { kind: full, count: 6, kvHeads: 2, headDim: 128 }
+    maxContext: 1048576
+    nativeWeightFormat: bf16
+    officialWeightFormats: [bf16]
+    tags: [moe, hybrid]
+    ssmStateBytes: 4
+    notes:
+      - { fr: "États Mamba-2 supposés en FP32. Nombre de paramètres actifs estimé.", en: "Assumes FP32 Mamba-2 states. Active parameter count estimated." }
+    confidence: medium
 
   - id: nemotron-3-nano
     name: Nemotron 3 Nano (31.6B-A3.6B)
