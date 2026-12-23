@@ -2,6 +2,16 @@
 
 What the estimator computes, the formulas behind each figure, and how engine profiles change them. Back to the [README](../README.md).
 
+## Code structure
+
+The UI, API and CLI share [calc.ts](../src/lib/calc.ts). It re-exports the public functions and types from [estimator/](../src/lib/estimator/). Internal modules import each other directly to keep dependencies one-way.
+
+- `estimate.ts` combines weight placement, KV storage and runtime overhead into memory, session and offload budgets. Weight placement supplies the layer count for the busiest pipeline stage to the KV calculation.
+- `weights.ts`, `kv.ts` and `runtime.ts` own those three calculations. They share model geometry, context helpers and GPU/engine support rules from `model.ts`, `context.ts` and `support.ts`.
+- `diagnostics.ts` checks the input and completed estimate in a fixed order. The first occurrence of each localized title survives, then issues are sorted by severity with ties in insertion order.
+
+The estimator uses only types from the [catalogue schema](catalogue.md#configuration-schema). File access stays in the server and CLI loader.
+
 ## Inputs
 
 | Input | Control |
