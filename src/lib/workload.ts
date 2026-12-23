@@ -3,7 +3,7 @@ import type { AppConfig, GpuSpec } from "./config-schema";
 import { tr } from "./i18n";
 import { estimatePerf, prefillFlops, type PerfEstimate } from "./perf";
 import { formatsFor, gpuCountOptions, instanceInputs, type SizingBase } from "./planning";
-import type { Workload } from "./scenario";
+import { DEFAULT_TARGET_SESSIONS, type Scenario, type Workload } from "./scenario";
 
 /**
  * Workload analysis: steady-state load of one serving instance (the selected GPUs) for an average request
@@ -39,6 +39,8 @@ export interface InstanceModel {
   input: EstimateInput;
   /** Average resident tokens per request. */
   avgTokens: number;
+  /** Resident requests before the scheduler cap, at the average length. */
+  kvCapacity: number;
   capacity: number;
   perf: PerfEstimate;
   prefillFlopsPerRequest: number;
@@ -66,6 +68,7 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   return {
     input,
     avgTokens,
+    kvCapacity: est.sessions,
     capacity: est.activeSessions,
     perf,
     prefillFlopsPerRequest,
@@ -253,6 +256,9 @@ export type SizingObjective = "load" | "sessions";
 export type SizingSort = "cost" | "gpus";
 
 export interface DeploymentSizingRow extends WorkloadSizingRow {
+  pp: number;
+  kvCapacityPerInstance: number;
+  schedulerLimitPerInstance: number;
   /** Capacity across all replicas, at the objective's request length. */
   capacity: number;
   /** Required concurrency across replicas (sessions: the requested target). */
@@ -293,6 +299,7 @@ export function sizeForDeployment(
         if (est.activeSessions < 1) continue;
         const issues = collectIssues(input, est, cfg.weightFormats);
         if (issues.some((i) => i.severity === "error")) continue;
+        let kvCapacityPerInstance = est.sessions;
         let replicas: number, capacity: number, concurrency: number, ttftSeconds: number, itlMs: number;
         let cost: Cost | null, disaggregatedGpus: number | null = null;
         if (options.objective === "load") {
@@ -300,6 +307,7 @@ export function sizeForDeployment(
           if (!plan.aggregated) continue;
           const agg = plan.aggregated;
           replicas = agg.replicas;
+          kvCapacityPerInstance = plan.model.kvCapacity;
           capacity = replicas * plan.model.capacity;
           concurrency = replicas * agg.load.concurrency;
           ttftSeconds = agg.load.ttftSeconds;
@@ -321,6 +329,7 @@ export function sizeForDeployment(
         }
         const row: DeploymentSizingRow = {
           gpu, gpuCount: n, mode: input.mode, tp: input.tp, weightFormat: wfId, kvFormat: kfId,
+          pp: est.pp, kvCapacityPerInstance, schedulerLimitPerInstance: est.schedulerLimit,
           replicas, gpus: replicas * n, capacity, concurrency, ttftSeconds, itlMs, cost, disaggregatedGpus,
           note: [...notes, ...(issues.some((i) => i.unverifiedParallelism) ? [t("parallélisme non vérifié", "unverified parallelism")] : [])].join(", ") || undefined,
         };
@@ -330,6 +339,7 @@ export function sizeForDeployment(
     }
     if (!best) return {
       gpu, gpuCount: null, mode: "tp-pp", tp: 1, weightFormat: wfId, kvFormat: kfId,
+      pp: 1, kvCapacityPerInstance: 0, schedulerLimitPerInstance: 0,
       replicas: 0, gpus: null, capacity: 0, concurrency: 0, disaggregatedGpus: null, itlMs: null, ttftSeconds: null, cost: null,
       note: [...notes, t("objectifs inatteignables", "targets unreachable")].join(", "),
     };
@@ -339,6 +349,16 @@ export function sizeForDeployment(
     return best;
   });
   return sortSizingRows(rows, options.sort);
+}
+
+/** Shared scenario defaults and card-specific overrides for the sizing table and reports. */
+export function sizeScenario(cfg: AppConfig, input: EstimateInput, scenario: Scenario, sort: SizingSort = "cost") {
+  const objective = scenario.sizingObjective ?? "load";
+  const targetSessions = scenario.targetSessions ?? DEFAULT_TARGET_SESSIONS;
+  const rows = sizeForDeployment(cfg,
+    { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, scenario.workload,
+    { objective, targetSessions, sort, baseGpuId: input.gpu.id, priceOverride: scenario.priceUsd });
+  return { objective, targetSessions, rows };
 }
 
 /** Compatible workload-only entry point used by comparison and existing callers. */

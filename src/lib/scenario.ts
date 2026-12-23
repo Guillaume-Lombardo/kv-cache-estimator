@@ -47,6 +47,7 @@ export interface Workload {
   itlMs: number;
 }
 
+export const DEFAULT_TARGET_SESSIONS = 32;
 export const DEFAULT_WORKLOAD: Workload = { inputTokens: 2000, outputTokens: 500, requestsPerSec: 2, ttftSeconds: 2, itlMs: 50 };
 
 export type TabId = "detail" | "perf" | "sizing" | "compare" | "import";
@@ -119,7 +120,7 @@ export function scenarioFromQuery(cfg: AppConfig, models: ModelSpec[], q: QueryP
     start: q.start === "load" ? "load" : "hardware",
     tab: q.tab === undefined ? undefined : q.tab === "workload" ? "sizing" : ["detail", "perf", "sizing", "compare", "import"].includes(q.tab ?? "") ? q.tab as TabId : q.start === "load" ? "sizing" : "detail",
     sizingObjective: q.obj === "sessions" ? "sessions" : "load",
-    targetSessions: positive(q.ns) === undefined ? 32 : Math.ceil(positive(q.ns)!),
+    targetSessions: Math.ceil(positive(q.ns) ?? DEFAULT_TARGET_SESSIONS),
     modelId: model.id,
     ctx: clampContext(numParam(q.ctx), d.contextTokens),
     gpuId: gpu.id,
@@ -191,7 +192,7 @@ export function scenarioToQuery(s: Scenario): string {
   // An explicit default tab must override the recipient's browser preference too.
   if (s.tab) q.set("tab", s.tab);
   if (s.sizingObjective === "sessions") q.set("obj", "sessions");
-  if (s.targetSessions !== undefined && s.targetSessions !== 32) q.set("ns", String(s.targetSessions));
+  if (s.targetSessions !== undefined && s.targetSessions !== DEFAULT_TARGET_SESSIONS) q.set("ns", String(s.targetSessions));
   if (s.memGiB) q.set("mem", String(s.memGiB));
   if (s.offloadGiB) q.set("off", String(s.offloadGiB));
   if (s.batchedTokens) q.set("mbt", String(s.batchedTokens));
