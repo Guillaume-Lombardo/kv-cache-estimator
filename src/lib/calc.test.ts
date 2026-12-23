@@ -47,6 +47,25 @@ function input(cfg: AppConfig, o: Overrides): EstimateInput {
 describe("estimate", async () => {
   const cfg = await load();
 
+  it("keeps diagnostic priority and insertion order across capacity, engine, context and offload checks", () => {
+    const i = input(cfg, { memoryGiBOverride: 1, contextTokens: 1048576, offloadGiBPerGpu: 4 });
+    i.lang = "en";
+    i.engine = {
+      ...i.engine,
+      confidence: "medium",
+      features: { ...i.engine.features, kvPaging: false, kvOffload: false },
+    };
+    const issues = collectIssues(i, estimate(i), cfg.weightFormats);
+    expect(issues.map(({ severity, code }) => [severity, code])).toEqual([
+      ["error", "weights-do-not-fit"],
+      ["error", "context-above-max"],
+      ["warning", "engine-profile-partial"],
+      ["warning", "offload-unavailable"],
+      ["info", "kv-not-paged"],
+    ]);
+    expect(issues[0].title).toBe("The weights do not fit in memory");
+  });
+
   it("GQA: Qwen3-32B, 32k BF16 tokens = 64 layers × 8 heads × 256 × 2 B × 32768 = 8 GiB", () => {
     const e = estimate(input(cfg, {}));
     expect(e.kv.perRequestBytes).toBe(64 * 8 * 256 * 2 * 32768);
