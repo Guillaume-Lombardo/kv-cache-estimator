@@ -1,4 +1,4 @@
-import { STRATEGIES, type Strategy } from "@/lib/strategies";
+import { deploymentNodes, STRATEGIES, type Strategy } from "@/lib/strategies";
 import type { DeploymentSizingRow, SizingObjective } from "@/lib/workload";
 import { usePrefs } from "./Prefs";
 
@@ -13,8 +13,8 @@ export function PlanStrategies({ strategy, recommendations, objective, onChange 
   const reasons = {
     cost: t("Coût horaire connu le plus bas, toutes répliques comprises. À égalité, moins de GPU puis absence de PP.",
       "Lowest known hourly cost across all replicas. Ties favor fewer GPUs, then no PP."),
-    simplicity: t("Priorité aux instances sur un seul nœud, puis sans PP ni EP, puis à moins de GPU et de répliques. Le coût peut augmenter.",
-      "Prefer single-node instances, then no PP or EP, then fewer GPUs and replicas. This can cost more."),
+    simplicity: t("Moins de nœuds au total, puis instances sur un seul nœud, sans PP ni EP, moins de GPU et de répliques. Le coût peut augmenter.",
+      "Minimize total nodes, then prefer single-node instances, no PP or EP, fewer GPUs and replicas. This can cost more."),
     headroom: t("Marge maximale parmi les plans utilisant le minimum de GPU pour chaque carte. Le coût peut augmenter.",
       "Most headroom among plans using the fewest GPUs for each card. This can cost more."),
   };
@@ -37,7 +37,7 @@ export function PlanStrategies({ strategy, recommendations, objective, onChange 
       <strong>{labels[strategy]}</strong> — {reasons[strategy]}
       {selected && <>
         <br /><strong>{selected.gpu.name} · {selected.gpus} GPUs</strong> · {selected.mode === "dp-ep" ? "DP-attention + EP" : `TP ${selected.tp} × PP ${selected.pp}`}
-        {" · "}{Math.ceil(selected.gpuCount! / selected.gpu.maxGpusPerNode)} {t("nœud(s) par instance", "node(s) per instance")}
+        {" · "}{deploymentNodes(selected)} {t("nœud(s) au total", "node(s) in total")}
         {" · "}{selected.weightFormat} / KV {selected.kvFormat}
         <br />{labels.headroom} {fmt.num(100 * selected.headroom!)} % ({limits[selected.limitingFactor!]})
         {" · "}{selected.cost ? `${fmt.num(selected.unitPriceUsdPerHour!)} $/GPU/h × ${selected.gpus} = ${fmt.num(selected.cost.usdPerHour)} $/h` : t("Prix inconnu", "Price unknown")}

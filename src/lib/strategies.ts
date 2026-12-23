@@ -6,10 +6,19 @@ export type Strategy = typeof STRATEGIES[number];
 type Row = DeploymentSizingRow;
 const pipeline = (r: Row) => r.pp > 1;
 
+/** Pack whole local replicas together. Multi-node replicas get dedicated nodes. */
+export function deploymentNodes(r: Row) {
+  const size = r.gpuCount!;
+  const slots = r.gpu.maxGpusPerNode;
+  return size <= slots
+    ? Math.ceil(r.replicas / Math.floor(slots / size))
+    : r.replicas * Math.ceil(size / slots);
+}
+
 function simplicity(a: Row, b: Row) {
   const multiNode = (r: Row) => Number(r.gpuCount! > r.gpu.maxGpusPerNode);
   const distributed = (r: Row) => Number(pipeline(r) || r.mode === "dp-ep");
-  return multiNode(a) - multiNode(b) || distributed(a) - distributed(b) ||
+  return deploymentNodes(a) - deploymentNodes(b) || multiNode(a) - multiNode(b) || distributed(a) - distributed(b) ||
     a.gpus! - b.gpus! || a.replicas - b.replicas;
 }
 

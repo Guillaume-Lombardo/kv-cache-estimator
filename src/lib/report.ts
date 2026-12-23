@@ -4,6 +4,7 @@ import type { AppConfig, ModelSpec } from "./config-schema";
 import type { Lang } from "./i18n";
 import { estimatePerf } from "./perf";
 import { launchCommand, resolveScenario, type Scenario, type ScenarioAdjustment } from "./scenario";
+import { deploymentNodes } from "./strategies";
 import { analyzeWorkload, sizeScenario, type DeploymentSizingRow } from "./workload";
 
 /** Items the estimate leaves out, reported with every result. */
@@ -45,6 +46,7 @@ function reportRow(r: DeploymentSizingRow) {
     plan: r.gpuCount === null || r.gpus === null ? null : {
       headroom: r.headroom,
       limitingFactor: r.limitingFactor,
+      nodes: deploymentNodes(r),
       nodesPerInstance: Math.ceil(r.gpuCount / r.gpu.maxGpusPerNode),
       gpus: r.gpus,
       replicas: r.replicas,

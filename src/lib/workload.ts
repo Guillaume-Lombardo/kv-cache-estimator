@@ -1,10 +1,10 @@
 import { collectIssues, estimate, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, GpuSpec } from "./config-schema";
 import { gpuGroupOf } from "./gpu-groups";
-import { comparePlans, recommend, type Strategy } from "./strategies";
+import { comparePlans, deploymentNodes, recommend, type Strategy } from "./strategies";
 import { tr } from "./i18n";
 import { estimatePerf, type PerfEstimate } from "./perf";
-import { formatsFor, gpuCountOptions, instanceInputs, maxTp, type SizingBase } from "./planning";
+import { formatsFor, gpuCountOptions, instanceInputs, type SizingBase } from "./planning";
 import { DEFAULT_TARGET_SESSIONS, type Scenario, type Workload } from "./scenario";
 
 /**
@@ -309,10 +309,12 @@ function deploymentChoices(cfg: AppConfig, base: SizingBase, w: Workload, option
     let cheapest: DeploymentSizingRow | undefined;
     let simplest: DeploymentSizingRow | undefined;
     for (const n of gpuCountOptions(cfg, gpu, base.model, base.engine)) {
-      // Beyond both footprints (plus the 10% note), larger instances cannot
-      // save GPUs or fit on fewer nodes. Only avoiding PP/EP could still win.
-      if (simplest && n > simplest.gpus! * 1.1 &&
-          (simplest.tp === simplest.gpuCount && simplest.mode === "tp-pp" || n > maxTp(gpu))) break;
+      // A larger layout may use fewer nodes by packing replicas better.
+      // Stop only beyond the current node budget and the TP alternative note.
+      if (simplest) {
+        const singleNodeTp = deploymentNodes(simplest) === 1 && simplest.mode === "tp-pp" && simplest.pp === 1;
+        if (n > simplest.gpus! * 1.1 && (singleNodeTp || n > deploymentNodes(simplest) * gpu.maxGpusPerNode)) break;
+      }
       for (const input of instanceInputs(cfg, base, gpu, n, options.baseGpuId)) {
         const est = estimate(input);
         if (est.activeSessions < 1) continue;

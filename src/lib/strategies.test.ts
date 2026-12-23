@@ -6,7 +6,7 @@ import { parseConfigFile } from "./load-config";
 import * as planning from "./planning";
 import { buildReport } from "./report";
 import { resolveScenario, scenarioFromQuery, scenarioToQuery } from "./scenario";
-import { STRATEGIES } from "./strategies";
+import { deploymentNodes, STRATEGIES } from "./strategies";
 import { analyzeWorkload, sizeScenario } from "./workload";
 
 describe("catalogue strategies", async () => {
@@ -26,6 +26,18 @@ describe("catalogue strategies", async () => {
     expect(headroom!.gpus).toBe(5);
     expect(headroom!.headroom).toBeCloseTo(1 - 32 / headroom!.capacity);
     expect(headroom!.limitingFactor).toBe("capacity");
+  });
+
+  it("bounds simplicity by fleet nodes even when a single-node replica barely fits", () => {
+    const scenario = scenarioFromQuery(cfg, cfg.models, {
+      model: "deepseek-v3.2", group: "pcie", obj: "sessions", ns: "500", ctx: "32768", strategy: "simplicity",
+    }).scenario;
+    const { recommendations, rows } = buildReport(cfg, cfg.models, scenario, "en")!.sizing;
+    expect(recommendations.simplicity).toMatchObject({ gpuId: "rtx-pro-6000", plan: { gpus: 32, nodes: 4, replicas: 1 } });
+    expect(rows).toContainEqual(recommendations.simplicity);
+    const row = sizeScenario(one, input, s).recommendations.cost!;
+    expect(deploymentNodes({ ...row, gpuCount: 3, replicas: 5 })).toBe(3);
+    expect(deploymentNodes({ ...row, gpuCount: 9, replicas: 2 })).toBe(4);
   });
 
   it("returns three distinct winners and finds extra capacity without extra GPUs", () => {
