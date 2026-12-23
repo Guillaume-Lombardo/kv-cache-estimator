@@ -28,7 +28,7 @@ export interface ImportResult {
   model: ModelInput;
   warnings: string[];
   /** Source of the parameter count. */
-  paramsSource: "option" | "safetensors" | "repo-name" | "estimate";
+  paramsSource: NonNullable<ModelInput["importProvenance"]>["params"];
 }
 
 const FAMILIES: Record<string, string> = {
@@ -660,6 +660,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     family: opts.family ?? (org && FAMILIES[org]) ?? "Importé",
     ...(repo ? { source: repo } : {}),
     ...(revision ? { revision } : {}),
+    importProvenance: {
+      params: paramsSource,
+      ...(activeB ? { activeParams: opts.activeParamsB ? "option" : "estimate" } : {}),
+    },
     paramsB: round(paramsB, 2),
     ...(activeB ? { activeParamsB: round(activeB, 1) } : {}),
     hiddenSize: H,

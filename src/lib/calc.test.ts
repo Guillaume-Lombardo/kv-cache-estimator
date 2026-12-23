@@ -470,6 +470,43 @@ describe("performance", async () => {
     });
   });
 
+  it("keeps Hopper MXFP4 on BF16 even when LLMD loading is unverified", () => {
+    const i = input(cfg, { gpu: "h100", engine: "zml", model: "mistral-5-nano", wf: "mxfp4", gpuCount: 2 });
+    expect(weightSupport(i.gpu, i.engine, "mxfp4").level).toBe("unverified");
+    const p = estimatePerf(i, estimate(i), cfg.performance);
+    expect(p).toMatchObject({ computeLabel: "BF16", weightLabel: "FP8" });
+    const vllm = { ...i, engine: find(cfg.engines, "vllm") };
+    expect(p.prefill.experts).toBe(estimatePerf(vllm, estimate(vllm), cfg.performance).prefill.experts);
+  });
+
+  it("separates engine and vendor restrictions from the GPU path for experts and projections", () => {
+    const i = input(cfg, { gpu: "mi355x", model: "deepseek-v4-pro", wf: "mxfp4", gpuCount: 8 });
+    const limited = { level: "limited" } as const;
+    i.engine = { ...i.engine, weightFormats: { ...i.engine.weightFormats, fp8: limited },
+      vendorFormats: { amd: { weightFormats: { mxfp4: limited }, kvCacheFormats: {} } } };
+    expect(weightSupport(i.gpu, i.engine, "mxfp4").level).toBe("limited");
+    expect(estimatePerf(i, estimate(i), cfg.performance)).toMatchObject({ computeLabel: "FP4", weightLabel: "FP8" });
+    i.gpu = { ...i.gpu, weightFormats: { ...i.gpu.weightFormats, fp8: limited } };
+    i.engine = find(cfg.engines, "zml");
+    expect(estimatePerf(i, estimate(i), cfg.performance)).toMatchObject({ computeLabel: "FP4", weightLabel: "BF16" });
+    i.weightFormat = find(cfg.weightFormats, "nvfp4");
+    i.engine = find(cfg.engines, "vllm");
+    expect(weightSupport(i.gpu, i.engine, "nvfp4").level).toBe("unverified");
+    expect(estimatePerf(i, estimate(i), cfg.performance).computeLabel).toBe("BF16");
+  });
+
+  it("never substitutes FP8 for an absent FP4 peak on a mounted GPU profile", () => {
+    const i = input(cfg, { gpu: "b200", wf: "mxfp4" });
+    i.gpu = { ...i.gpu, tflops: { ...i.gpu.tflops, fp4: undefined } };
+    expect(estimatePerf(i, estimate(i), cfg.performance).weightLabel).toBe("BF16");
+  });
+
+  it("uses the resident format after a load-time conversion", () => {
+    const i = input(cfg, { gpu: "h100", wf: "mxfp4" });
+    i.memoryWeightFormat = find(cfg.weightFormats, "fp8");
+    expect(estimatePerf(i, estimate(i), cfg.performance).weightLabel).toBe("FP8");
+  });
+
   it("keeps the hardware rate for unverified FP8 projections in ZML", () => {
     const i = input(cfg, { gpu: "b200", engine: "zml", model: "deepseek-v4-pro", wf: "mxfp4", gpuCount: 16, contextTokens: 131072 });
     expect(estimatePerf(i, estimate(i), cfg.performance)).toMatchObject({

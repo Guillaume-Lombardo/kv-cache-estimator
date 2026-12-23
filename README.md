@@ -11,6 +11,7 @@ French and English interface · light, dark or system theme · shareable URLs ·
 | Question | Where |
 |---|---|
 | Does the model fit? How much KV cache per request, how many concurrent sessions? | Indicators, memory bar, **Detail** tab |
+| Which inputs can I check? What happens if memory peaks coincide or the GPU reaches its theoretical peak? | [Ranges and confidence](docs/calculation.md#ranges-and-confidence) |
 | How fast? Tokens per second per session, in aggregate and per GPU; prefill time | **Throughput** tab |
 | How many GPUs for N requests per second within TTFT and ITL targets, at what cost? Aggregated or prefill/decode disaggregated (llm-d)? | **Sizing → Load and latency** (or **What hardware do I need?**) |
 | Cheapest deployment or fewest GPUs for N full-context sessions, including replicas | **Sizing → Concurrent sessions** |
@@ -40,6 +41,8 @@ docker run --rm -p 3000:3000 ghcr.io/guillaume-lombardo/kv-cache-estimator:lates
 Mounting your own catalogue, serving under a URL prefix such as `/kv-estimator`, health checks, Traefik and releases are covered in [docs/deployment.md](docs/deployment.md).
 
 ## API and CLI
+
+The additive `confidence` object records sources, overrides, limitations and sensitivity to assumptions for the reference instance. It uses no measured correction. Browser-only models require the local JSON export unless also installed in the server catalogue.
 
 Every scenario is a URL. The same parameters return the full JSON report, with every issue carrying a stable `code`:
 

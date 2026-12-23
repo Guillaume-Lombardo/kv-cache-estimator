@@ -44,8 +44,8 @@ export function ModelCard({ model: m }: { model: ModelSpec }) {
           </span>
         )}
         {m.revision && (
-          <span className="tag tag-ok" title={t(`config.json vérifié, révision ${m.revision}`, `config.json verified, revision ${m.revision}`)}>
-            {t("config vérifiée", "verified config")}
+          <span className="tag" title={m.revision}>
+            {t("révision indiquée", "revision provided")}
           </span>
         )}
       </div>

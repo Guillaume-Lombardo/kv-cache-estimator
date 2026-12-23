@@ -7,6 +7,13 @@ export function supportOf(map: Record<string, Support>, id: string, missing: Sup
   return map[id] ?? { level: missing };
 }
 
+export function engineSupport(engineMap: Record<string, Support>, id: string, vendorMap: Record<string, Support> = {}): Support {
+  const ev = vendorMap[id];
+  const e0 = supportOf(engineMap, id);
+  // A vendor-specific engine entry can only restrict the engine's general support.
+  return ev && LEVEL_ORDER[ev.level] >= LEVEL_ORDER[e0.level] ? { ...e0, ...ev } : e0;
+}
+
 /** Combined GPU/engine support: use the most restrictive level and combine notes. */
 export function combinedSupport(
   gpuMap: Record<string, Support>,
@@ -18,10 +25,7 @@ export function combinedSupport(
 ): Support {
   const t = tr(lang);
   const g = supportOf(gpuMap, id);
-  const ev = vendorMap[id];
-  const e0 = supportOf(engineMap, id);
-  // A vendor-specific engine entry can only restrict the engine's general support.
-  const e = ev && LEVEL_ORDER[ev.level] >= LEVEL_ORDER[e0.level] ? { ...e0, ...ev } : e0;
+  const e = engineSupport(engineMap, id, vendorMap);
   const level = LEVEL_ORDER[g.level] >= LEVEL_ORDER[e.level] ? g.level : e.level;
   const engineNote =
     e.note ??

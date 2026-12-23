@@ -95,6 +95,11 @@ export const modelSchema = z.strictObject({
   source: z.string().optional(),
   /** Revision of the source config.json. */
   revision: z.string().optional(),
+  /** Present on new imports, including entries subsequently saved to a catalogue. */
+  importProvenance: z.strictObject({
+    params: z.enum(["option", "safetensors", "repo-name", "estimate"]),
+    activeParams: z.enum(["option", "estimate"]).optional(),
+  }).optional(),
   paramsB: z.number().positive(),
   activeParamsB: z.number().positive().optional(),
   hiddenSize: z.number().int().positive(),

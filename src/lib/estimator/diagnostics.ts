@@ -413,7 +413,7 @@ function checkParallelism({ input, est, t, gibText, out }: DiagnosticContext): v
         out.push({
           code: "kv-replicated-tp",
           severity: "warning",
-          title: t(`KV répliqué ×${tp / g.kvHeads} (${g.kvHeads} têtes KV pour TP=${tp})`, `KV replicated ×${tp / g.kvHeads} (${g.kvHeads} KV heads for TP=${tp})`),
+          title: t(`KV répliqué ×${tp / g.kvHeads} (${g.kvHeads} tête${g.kvHeads > 1 ? "s" : ""} KV pour TP=${tp})`, `KV replicated ×${tp / g.kvHeads} (${g.kvHeads} KV head${g.kvHeads > 1 ? "s" : ""} for TP=${tp})`),
           detail: t(
             "Chaque tête KV est dupliquée sur plusieurs GPUs. Réduisez le TP et ajoutez du PP, ou passez en DP-attention.",
             "Each KV head is duplicated on several GPUs. Reduce TP and add PP, or switch to DP-attention.",

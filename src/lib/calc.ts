@@ -6,6 +6,7 @@ export { decoderLayers, isMoE, isValidTp, totalLayers } from "./estimator/model"
 export { mlpWidth, runtimeDefaults, runtimeOverhead } from "./estimator/runtime";
 export {
   combinedSupport,
+  engineSupport,
   kvSupport,
   memoryFormatFor,
   slidingWindowSaves,

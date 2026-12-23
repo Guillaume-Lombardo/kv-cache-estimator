@@ -16,6 +16,7 @@ import {
   weightSupport,
   type ParallelMode,
 } from "@/lib/calc";
+import { estimateConfidence } from "@/lib/confidence";
 import { localize, type Lang } from "@/lib/i18n";
 import { estimatePerf } from "@/lib/perf";
 import { defaultTp, divisors, gpuCountOptions, maxTp, pickKvFormat, pickWeightFormat } from "@/lib/planning";
@@ -23,6 +24,7 @@ import { buildReport, UNMODELLED } from "@/lib/report";
 import { adjustmentMessage, launchCommand, resolveScenario, scenarioFromQuery, scenarioToQuery, type QueryParams, type Scenario } from "@/lib/scenario";
 import { ChipGroup, type ChipOption } from "./ChipGroup";
 import { ComparePanel } from "./ComparePanel";
+import { ConfidencePanel } from "./ConfidencePanel";
 import { ContextInput } from "./ContextInput";
 import { GpuPicker } from "./GpuPicker";
 import { ImportPanel } from "./ImportPanel";
@@ -282,6 +284,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   /** Blocking error (format, parallelism, context, etc.): keep the figures but do not mark them as successful. */
   const blocking = issues.some((i) => i.severity === "error");
   const perf = useMemo(() => estimatePerf(input, est, config.performance), [input, est, config.performance]);
+  const confidence = useMemo(() => estimateConfidence(config, s, input, est, perf, issues), [config, s, input, est, perf, issues]);
   const byContext = useMemo(() => {
     const steps = [...new Set([...CONTEXT_STEPS, ctx])].sort((a, b) => a - b);
     return steps.map((t) => ({ t, e: estimate({ ...input, contextTokens: t }) }));
@@ -575,7 +578,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               <span className="muted">{engine.flags.maxNumBatchedTokens ?? t("prefill fractionné", "chunked prefill")}</span>
             </label>
             <label className="inline-form">
-              <span>{t("Activations et runtime mesurés", "Measured activations and runtime")}</span>
+              <span>{t("Activations et runtime par GPU", "Activations and runtime per GPU")}</span>
               <NumberField allowZero value={s.overheadGiB}
                 placeholder={(est.memory.overhead.overridden ? 0 : est.memory.overhead.totalBytes / GIB).toFixed(1)}
                 onCommit={(overheadGiB: number | undefined) => update({ overheadGiB })} />
@@ -733,6 +736,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             openTab("sizing");
           }} />
           </>}
+
+          <ConfidencePanel data={confidence} />
 
           <div className="panel" id="sizing-panel">
             <div className="tabs" role="tablist" aria-label={t("Vues", "Views")}
