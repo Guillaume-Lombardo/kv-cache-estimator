@@ -40,7 +40,7 @@ export function pickKvFormat(cfg: AppConfig, g: GpuSpec, e: EngineSpec, current?
 export function gpuCountOptions(cfg: AppConfig, g: GpuSpec, model: ModelSpec, engine: EngineSpec): number[] {
   const large = cfg.largeGpuCounts.filter((c) => c % 72 !== 0 || g.nvlinkDomain >= 72);
   const intermediate = cfg.intermediateGpuCounts.filter((c) => !large.includes(c) && intermediateCountUsable(cfg, g, model, engine, c));
-  return [1, 2, 3, 4, 5, 6, 7, 8, ...large, ...intermediate].sort((a, b) => a - b);
+  return [1, 2, 3, 4, 5, 6, 7, 8, ...large, ...intermediate].filter((n) => !engine.singleNodeOnly || n <= g.maxGpusPerNode).sort((a, b) => a - b);
 }
 
 /** Whole servers of the card, or a single interconnect domain (GB200 NVL72 trays of 4, for example). */
@@ -116,7 +116,8 @@ export function maxTp(g: GpuSpec): number {
 const DEFAULT_TP_CAP = 8;
 
 /** Largest valid TP degree that divides n and stays within the interconnect domain. */
-export function defaultTp(m: ModelSpec, g: GpuSpec, n: number): number {
+export function defaultTp(m: ModelSpec, g: GpuSpec, n: number, engine?: EngineSpec): number {
+  if (engine?.features.tensorParallel === false) return 1;
   const candidates = divisors(n).filter((d) => d <= Math.min(maxTp(g), DEFAULT_TP_CAP) && isValidTp(m, d));
   return candidates.length ? candidates[candidates.length - 1] : 1;
 }
@@ -161,6 +162,7 @@ export function formatsFor(cfg: AppConfig, base: SizingBase, gpu: GpuSpec) {
 
 /** Configurations to evaluate for n GPUs of one type: every valid TP degree (rest in PP), plus DP-attention for MoE. */
 export function instanceInputs(cfg: AppConfig, base: SizingBase, gpu: GpuSpec, n: number, baseGpuId?: string): EstimateInput[] {
+  if (base.engine.singleNodeOnly && n > gpu.maxGpusPerNode) return [];
   const { weightFormat, kvFormat } = formatsFor(cfg, base, gpu);
   const configs: { mode: ParallelMode; tp: number }[] = divisors(n)
     .filter((d) => d <= maxTp(gpu) && isValidTp(base.model, d))

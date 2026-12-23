@@ -46,6 +46,8 @@ weightFormats:
   - { id: int4, label: INT4, bitsPerParam: 4.25, compute: bf16, description: { fr: "W4A16 AWQ/GPTQ, groupes de 128 (échelle + zéro).", en: "W4A16 AWQ/GPTQ, groups of 128 (scale + zero)." } }
   - { id: mxfp4, label: MXFP4, bitsPerParam: 4.25, compute: fp4, description: { fr: "FP4 E2M1, échelle E8M0 par bloc de 32 (OCP MX).", en: "FP4 E2M1, E8M0 scale per block of 32 (OCP MX)." } }
   - { id: nvfp4, label: NVFP4, bitsPerParam: 4.5, compute: fp4, description: { fr: "FP4 E2M1, échelle FP8 par bloc de 16 (NVIDIA).", en: "FP4 E2M1, FP8 scale per block of 16 (NVIDIA)." } }
+  - { id: q4_0, label: Q4_0, bitsPerParam: 4.5, compute: bf16 }
+  - { id: q8_0, label: Q8_0, bitsPerParam: 8.5, compute: bf16 }
 
 # -----------------------------------------------------------------------------
 # KV cache formats
@@ -55,6 +57,8 @@ kvCacheFormats:
   - { id: fp16, label: FP16, bytesPerElement: 2 }
   - { id: fp8, label: FP8, bytesPerElement: 1, description: { fr: "E4M3 (ou E5M2), échelles par tenseur. Perte de qualité généralement faible.", en: "E4M3 (or E5M2), per-tensor scales. Quality loss is usually small." } }
   - { id: nvfp4, label: NVFP4, bytesPerElement: 0.5625, description: { fr: "4 bits + échelle FP8 par bloc de 16. Blackwell uniquement.", en: "4 bits + FP8 scale per block of 16. Blackwell only." } }
+  - { id: q4_0, label: Q4_0, bytesPerElement: 0.5625 }
+  - { id: q8_0, label: Q8_0, bytesPerElement: 1.0625 }
 
 # -----------------------------------------------------------------------------
 # Inference engines: both the GPU AND the engine must support a format.
@@ -283,6 +287,37 @@ engines:
       dpAttention: --tp-size N --attn-dp-size N --ep-size N
       kvOffload: { fr: "--enable-hierarchical-cache --hicache-size <Gio>", en: "--enable-hierarchical-cache --hicache-size <GiB>" }
 
+  - id: llama-cpp
+    name: llama.cpp
+    singleNodeOnly: true
+    description: { fr: "llama-server avec modèle GGUF entièrement sur GPU.", en: "llama-server with a GGUF model fully on GPU." }
+    confidence: low
+    features:
+      kvPaging: false
+      kvPoolPreallocated: true
+      prefixCaching: true
+      continuousBatching: true
+      slidingWindowAttention: true
+      slidingWindowFreesBlocks: false
+      tensorParallel: false
+      pipelineParallel: true
+      dpAttention: false
+      kvOffload: false
+    featureNotes:
+      pipelineParallel: { fr: "Le calcul assimile --split-mode layer au PP sur une machine. La répartition réelle peut être inégale.", en: "The estimate approximates single-host --split-mode layer as PP. Actual placement can be uneven." }
+      tensorParallel: { fr: "Ce profil couvre uniquement la répartition par couches.", en: "This profile only covers layer splitting." }
+    weightFormats: { fp16: native, bf16: native, q4_0: limited, q8_0: limited }
+    kvCacheFormats: { fp16: native, bf16: native, q4_0: limited, q8_0: limited }
+    runtime: { maxNumBatchedTokens: 512, maxNumSeqs: 4 }
+    flags:
+      launch: llama-server
+      kvCacheDtypeValues: { fp16: f16, bf16: bf16, q4_0: q4_0, q8_0: q8_0 }
+    notes:
+      - { fr: "Hypothèses de calcul : 4 sessions, micro-lots de 512 tokens, cache pleine fenêtre. Vérifiez le GGUF, Flash Attention et la mémoire réelle. Débit et répartition par couches approximatifs.", en: "Assumes 4 slots, 512-token microbatches and full-window cache. Check the GGUF, Flash Attention and actual memory. Throughput and layer placement are approximate." }
+    sources:
+      - { label: { fr: "Options de llama-server", en: "llama-server options" }, url: "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md" }
+      - { label: { fr: "Blocs GGML", en: "GGML blocks" }, url: "https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h" }
+
 # -----------------------------------------------------------------------------
 # GPUs: approximate dense TFLOPS (without sparsity).
 # -----------------------------------------------------------------------------
@@ -304,6 +339,8 @@ gpus:
     hostLinkGBs: 12
     hostLinkLabel: PCIe Gen3 x16
     weightFormats:
+      q4_0: limited
+      q8_0: limited
       bf16: { level: unsupported, note: { fr: "Pas de BF16 matériel sur Volta. Utilisez FP16.", en: "No hardware BF16 on Volta. Use FP16." } }
       fp16: native
       fp8: { level: unsupported, note: { fr: "Pas de FP8 avant Ada/Hopper (sm89+).", en: "No FP8 before Ada/Hopper (sm89+)." } }
@@ -312,6 +349,8 @@ gpus:
       mxfp4: { level: unsupported, note: { fr: "FP4 non supporté sur Volta.", en: "FP4 not supported on Volta." } }
       nvfp4: { level: unsupported, note: { fr: "FP4 non supporté sur Volta.", en: "FP4 not supported on Volta." } }
     kvCacheFormats:
+      q4_0: limited
+      q8_0: limited
       bf16: { level: unsupported, note: { fr: "Pas de BF16 sur Volta.", en: "No BF16 on Volta." } }
       fp16: native
       fp8: { level: unsupported, note: { fr: "Pas de FP8 matériel ; non géré par les backends d'attention récents.", en: "No hardware FP8; not handled by recent attention backends." } }
@@ -339,6 +378,8 @@ gpus:
     hostLinkGBs: 25
     hostLinkLabel: PCIe Gen4 x16
     weightFormats: &ampereWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: { level: limited, note: { fr: "Pas de FP8 matériel (sm80/86) : W8A16 via FP8 Marlin, poids gardés en FP8, calcul en BF16.", en: "No hardware FP8 (sm80/86): W8A16 through FP8 Marlin, weights kept in FP8, BF16 compute." } }
@@ -347,6 +388,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
       nvfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
     kvCacheFormats: &ampereKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: { level: limited, note: { fr: "Stockage FP8 seulement (déquantifié dans le noyau d'attention) : mémoire divisée par deux, sans gain de calcul.", en: "FP8 storage only (dequantized in the attention kernel): half the memory, no compute gain." } }
@@ -415,6 +458,8 @@ gpus:
     hostLinkGBs: 25
     hostLinkLabel: PCIe Gen4 x16
     weightFormats: &adaWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -423,6 +468,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
       nvfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
     kvCacheFormats: &adaKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -469,6 +516,8 @@ gpus:
     hostLinkGBs: 25
     hostLinkLabel: PCIe Gen4 x16
     weightFormats:
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -477,6 +526,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
       nvfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
     kvCacheFormats:
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -502,6 +553,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5 x16
     weightFormats: &hopperWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -510,6 +563,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin / Triton), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin / Triton), dequantized to BF16." } }
       nvfp4: { level: limited, note: { fr: "Pas de FP4 matériel : W4A16 (Marlin), déquantification en BF16.", en: "No hardware FP4: W4A16 (Marlin), dequantized to BF16." } }
     kvCacheFormats: &hopperKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -647,6 +702,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5 x16
     weightFormats: &blackwellWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -655,6 +712,8 @@ gpus:
       mxfp4: native
       nvfp4: native
     kvCacheFormats: &blackwellKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -701,6 +760,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5/Gen6 x16
     weightFormats: &blackwellUltraWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -754,6 +815,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5 x16
     weightFormats: &cdna3Weights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: { level: native, note: { fr: "FP8 e4m3fnuz ; les checkpoints FP8 OCP sont convertis au chargement.", en: "FP8 e4m3fnuz; OCP FP8 checkpoints are converted at load time." } }
@@ -762,6 +825,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "Pas de FP4 matériel (CDNA3) : émulation, déquantification à la volée.", en: "No hardware FP4 (CDNA3): emulation, dequantized on the fly." } }
       nvfp4: { level: limited, note: { fr: "Pas de FP4 matériel : émulation.", en: "No hardware FP4: emulation." } }
     kvCacheFormats: &amdKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -809,6 +874,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5 x16
     weightFormats:
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: { level: native, note: { fr: "FP8 OCP (e4m3fn).", en: "OCP FP8 (e4m3fn)." } }
@@ -839,6 +906,8 @@ gpus:
     hostLinkGBs: 55
     hostLinkLabel: PCIe Gen5 x16
     weightFormats: &rtxBlackwellWeights
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native
@@ -847,6 +916,8 @@ gpus:
       mxfp4: { level: limited, note: { fr: "W4A16 Marlin par défaut ; natif avec le paquet optionnel vllm[b12x].", en: "W4A16 Marlin by default; native with the optional vllm[b12x] package." } }
       nvfp4: { level: native, note: { fr: "Noyaux CUTLASS sm120.", en: "CUTLASS sm120 kernels." } }
     kvCacheFormats: &rtxBlackwellKv
+      q4_0: limited
+      q8_0: limited
       bf16: native
       fp16: native
       fp8: native

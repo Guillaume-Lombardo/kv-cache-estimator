@@ -150,12 +150,14 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     return { wf: nextWf, kf: nextKf };
   };
 
-  /** Keep the GPU count when it is still offered for this card, model and engine; otherwise fall back to 8. */
+  /** Keep the GPU count when it is still offered for this card, model and engine; otherwise use at most 8. */
   const adjustCount = (m: ModelSpec, g: GpuSpec, e: EngineSpec, msgs: Notice[]) => {
-    if (gpuCountOptions(config, g, m, e).includes(s.gpuCount)) return s.gpuCount;
+    const counts = gpuCountOptions(config, g, m, e);
+    if (counts.includes(s.gpuCount)) return s.gpuCount;
+    const fallback = Math.min(8, counts[counts.length - 1]);
     const why = g.id !== gpu.id ? g.name : m.id !== model.id ? m.name : e.name;
-    msgs.push(notice(`${s.gpuCount} GPUs non proposé pour ${why} → 8.`, `${s.gpuCount} GPUs not offered for ${why} → 8.`));
-    return 8;
+    msgs.push(notice(`${s.gpuCount} GPUs non proposé pour ${why} → ${fallback}.`, `${s.gpuCount} GPUs not offered for ${why} → ${fallback}.`));
+    return fallback;
   };
 
   const setModel = (id: string) => {
@@ -176,7 +178,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     }
     const n = adjustCount(m, gpu, engine, msgs);
     setNotices(msgs);
-    setS({ ...s, modelId: id, wf: nextWf, mode, gpuCount: n, tp: defaultTp(m, gpu, n) });
+    setS({ ...s, modelId: id, wf: nextWf, mode, gpuCount: n, tp: defaultTp(m, gpu, n, engine) });
   };
   const setGpu = (id: string) => {
     const g = config.gpus.find((x) => x.id === id)!;
@@ -189,7 +191,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
         notice(`Mémoire visible personnalisée (${s.memGiB} Gio) réinitialisée pour ${g.name}.`, `Custom visible memory (${s.memGiB} GiB) reset for ${g.name}.`),
       );
     setNotices(msgs);
-    setS({ ...s, gpuId: id, gpuCount: n, tp: defaultTp(model, g, n), ...f, memGiB: undefined, priceUsd: undefined });
+    setS({ ...s, gpuId: id, gpuCount: n, tp: defaultTp(model, g, n, engine), ...f, memGiB: undefined, priceUsd: undefined });
   };
   const setEngine = (id: string) => {
     const e = config.engines.find((x) => x.id === id)!;
@@ -202,7 +204,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     }
     const n = adjustCount(model, gpu, e, msgs);
     setNotices(msgs);
-    setS({ ...s, engineId: id, mode, ...f, ...(n !== s.gpuCount && { gpuCount: n, tp: defaultTp(model, gpu, n) }) });
+    setS({ ...s, engineId: id, mode, ...f, ...((n !== s.gpuCount || e.features.tensorParallel === false) && { gpuCount: n, tp: defaultTp(model, gpu, n, e) }) });
   };
   const update = (patch: Partial<Scenario>) => {
     setNotices([]);
@@ -253,7 +255,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     const msgs = [notice(`${m.name} ajouté à la liste des modèles.`, `${m.name} added to the model list.`)];
     const n = adjustCount(m, gpu, engine, msgs);
     setNotices(msgs);
-    setS({ ...s, modelId: m.id, wf: nextWf, mode: s.mode === "dp-ep" && !dpAllowed(m, engine) ? "tp-pp" : s.mode, gpuCount: n, tp: defaultTp(m, gpu, n) });
+    setS({ ...s, modelId: m.id, wf: nextWf, mode: s.mode === "dp-ep" && !dpAllowed(m, engine) ? "tp-pp" : s.mode, gpuCount: n, tp: defaultTp(m, gpu, n, engine) });
     return true;
   };
   const clearImported = () => {
@@ -482,7 +484,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               label={t("Nombre de cartes", "Number of cards")}
               options={countOptions}
               value={String(s.gpuCount)}
-              onChange={(v) => update({ gpuCount: Number(v), tp: defaultTp(model, gpu, Number(v)) })}
+              onChange={(v) => update({ gpuCount: Number(v), tp: defaultTp(model, gpu, Number(v), engine) })}
               className="count"
             />
             {s.gpuCount > 1 && (

@@ -110,7 +110,7 @@ export function scenarioFromQuery(cfg: AppConfig, models: ModelSpec[], q: QueryP
   let mode: ParallelMode = q.mode === "dp-ep" || q.p === "dp-attention" ? "dp-ep" : "tp-pp";
   if (mode === "dp-ep" && (!isMoE(model) || engine.features.dpAttention === false)) mode = "tp-pp";
   const tpq = numParam(q.tp) ?? (q.p === "pp" ? 1 : q.p === "tp" ? gpuCount : undefined);
-  const tp = tpq !== undefined && divisors(gpuCount).includes(tpq) ? tpq : defaultTp(model, gpu, gpuCount);
+  const tp = tpq !== undefined && divisors(gpuCount).includes(tpq) ? tpq : defaultTp(model, gpu, gpuCount, engine);
   const r = numParam(q.r);
   const mem = numParam(q.mem);
   const off = numParam(q.off);
@@ -255,6 +255,19 @@ export function launchCommand(input: EstimateInput, tp: number, pp: number): { t
   const { engine, model, gpuCount, mode, kvFormat, reservePct, contextTokens, weightFormat } = input;
   const t = tr(input.lang ?? "fr");
   const f = engine.flags;
+  if (f.launch === "llama-server") {
+    const dtype = f.kvCacheDtypeValues[kvFormat.id];
+    if (!dtype || mode !== "tp-pp" || tp !== 1 || gpuCount > input.gpu.maxGpusPerNode || input.offloadGiBPerGpu) return null;
+    const batch = input.maxBatchedTokens ?? engine.runtime.maxNumBatchedTokens;
+    const header = t(
+      `# Une session. Fournissez le GGUF ${weightFormat.label} et rendez visibles uniquement les GPU sélectionnés (${gpuCount}).`,
+      `# One slot. Supply the ${weightFormat.label} GGUF and expose only the selected GPUs (${gpuCount}).`,
+    );
+    return {
+      text: `${header}\nllama-server --model model.gguf --gpu-layers all --split-mode layer --fit off --parallel 1 --ctx-size ${contextTokens} --batch-size ${batch} --ubatch-size ${batch} --swa-full --flash-attn on --cache-type-k ${dtype} --cache-type-v ${dtype}`,
+      matchesScenario: false,
+    };
+  }
   if (!f.tensorParallel) return null;
   const repo = model.checkpoints[weightFormat.id] ?? (weightFormat.id === model.nativeWeightFormat ? model.source : undefined);
   const native = !!repo;

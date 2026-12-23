@@ -13,6 +13,22 @@ describe("link normalization", async () => {
   const cfg = localize(result.config, "en");
   const parse = (q: QueryParams = {}) => scenarioFromQuery(cfg, cfg.models, q);
 
+  it("models llama.cpp layer splitting and generates a one-slot GGUF command", () => {
+    const q = { eng: "llama-cpp", model: "qwen3-8b", n: "2", w: "q4_0", ctx: "8192" };
+    const { scenario, adjustments } = parse({ ...q, kv: "q8_0" });
+    expect(adjustments).toEqual([]);
+    expect(scenario.tp).toBe(1);
+    const r = buildReport(cfg, cfg.models, scenario, "en")!;
+    expect(r.results.valid).toBe(true);
+    expect(r.command).toContain("llama-server --model model.gguf");
+    expect(r.command).toContain("--parallel 1 --ctx-size 8192");
+    expect(r.command).toContain("--cache-type-k q8_0 --cache-type-v q8_0");
+    const size = (kv: string) => buildReport(cfg, cfg.models, parse({ ...q, kv }).scenario, "en")!.results.kvPerRequestGiB;
+    expect(r.results.kvPerRequestGiB).toBeCloseTo(size("fp16") * 34 / 64);
+    expect(size("q4_0")).toBeCloseTo(size("fp16") * 18 / 64);
+    expect(parse({ ...q, n: "16" }).adjustments).toContainEqual(expect.objectContaining({ parameter: "n", reason: "gpu-count-not-offered" }));
+  });
+
   it("reports unknown identifiers and context clamping with received and retained values", () => {
     const { scenario, adjustments } = parse({ model: "doesnotexist", gpu: "zzz", ctx: "99999999", eng: "nope", w: "nope", kv: "nope" });
     expect(adjustments).toEqual([

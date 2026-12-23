@@ -1,6 +1,6 @@
 # KV cache estimator
 
-**How much GPU memory, how many GPUs and what budget to serve an open-weight LLM.** Weights, KV cache, runtime overhead, throughput and latency-target sizing for vLLM / llm-d, SGLang and ZML / LLMD, on 23 NVIDIA and AMD GPUs and 107 models.
+**How much GPU memory, how many GPUs and what budget to serve an open-weight LLM.** Weights, KV cache, runtime overhead, throughput and latency-target sizing for vLLM / llm-d, SGLang, ZML / LLMD and llama.cpp, on 23 NVIDIA and AMD GPUs and 107 models.
 
 ![Estimator overview: model and GPU choice, memory per GPU, sessions by context](docs/images/overview.png)
 
@@ -62,6 +62,8 @@ pnpm run estimate model=qwen3-32b gpu=h100 n=2 ctx=65536 rps=4    # same report,
 | `start` | Entry path: `hardware` (default) or `load` | `tab` | `detail`, `perf`, `sizing`, `compare`, `import`; legacy `workload` means `sizing` |
 | `obj` | Sizing objective: `load` (default) or `sessions` | `ns` | Target concurrent full-context sessions, positive integer (default 32) |
 | `strategy` | `cost` (default), `simplicity` or `headroom` | `group` | `all` (default), `nvidia-dc`, `amd-dc` or `pcie` |
+
+For llama.cpp, try `pnpm run estimate eng=llama-cpp model=qwen3-8b n=1 w=q4_0 kv=q8_0 ctx=8192`. The profile assumes a fully GPU-resident GGUF on one host. It models layer splitting as pipeline parallelism, with up to four active slots and a 512-token microbatch. The example command starts one slot. For multiple slots, multiply the per-session context by the slot count for `--ctx-size` and set `--parallel` accordingly. Check the actual GGUF size and backend support before deployment. CPU inference and partial weight offload are outside this profile.
 
 For repeated parameters the last value wins on the page, in the API and across CLI arguments. For example, `ctx=4096&ctx=8192` selects 8192 tokens.
 

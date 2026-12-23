@@ -8,6 +8,7 @@ export type Capability = z.output<typeof capabilitySchema>;
 export const engineSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
+  singleNodeOnly: z.boolean().optional(),
   description: text.optional(),
   confidence: z.enum(["high", "medium", "low"]).default("high"),
   /** Version or revision described by this profile. */
