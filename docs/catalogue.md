@@ -92,4 +92,6 @@ Parameter counts use this priority:
 3. An estimate from architecture dimensions: attention, MLPs, experts and linear layers.
 4. The repository name when a dimension-based estimate is unreliable, for example with packed tensors.
 
-Active MoE parameters are estimates. The native format comes from `quantization_config`; SSM state uses FP32 when the configuration requires it (`mamba_ssm_cache_dtype`). The 56 upstream snapshots include source revisions. Tests check that the converter reproduces the catalogue's layer definitions for each snapshot.
+New imports persist optional `importProvenance` in YAML, JSON and browser storage. Its `params` field identifies the source of the total count (`option`, `safetensors`, `repo-name` or `estimate`). For active parameters, `activeParams` distinguishes a user option from an estimate. Older entries remain readable and their count provenance stays unknown. A revision identifies a declared configuration and does not attest to its contents.
+
+Active MoE parameters are estimated unless supplied. The native format comes from `quantization_config`; SSM state uses FP32 when the configuration requires it (`mamba_ssm_cache_dtype`). The 56 upstream snapshots include source revisions. Tests check that the converter reproduces the catalogue's layer definitions for each snapshot.

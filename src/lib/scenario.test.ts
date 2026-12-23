@@ -111,6 +111,79 @@ describe("link normalization", async () => {
   const query = { model: "qwen3-32b", gpu: "h100", n: "2", ctx: "65536" };
   const report = (params: QueryParams) => buildReport(cfg, cfg.models, parse({ ...query, ...params }).scenario, "en")!;
 
+  it("compares separate and simultaneous peaks without changing the configured results", () => {
+    const { results, confidence } = report({ ctx: "32768" });
+    const { memory, performance } = confidence.sensitivity!;
+    expect(confidence.status).toBe("theoretical");
+    expect(confidence.provenance.model.origin).toBe("catalogue");
+    expect(memory.configured.activeSessions).toBe(results.activeSessions);
+    expect(memory.configured.kvBudgetGiBPerGpu).toBe(results.kvBudgetTotalGiB / 2);
+    const ov = results.overheadPerGpu;
+    expect(memory.simultaneousPeaks!.overheadGiBPerGpu).toBeCloseTo(ov.fixedGiB + ov.activationGiB + ov.samplerGiB);
+    expect(memory.simultaneousPeaks!.kvBudgetGiBPerGpu).toBeCloseTo(memory.configured.kvBudgetGiBPerGpu - Math.min(ov.activationGiB, ov.samplerGiB));
+    expect(performance.configured).toMatchObject({
+      decodeTokPerSecSingle: results.decodeTokPerSecSingle, decodeTokPerSecFullLoad: results.decodeTokPerSecFullLoad,
+      prefillSeconds: results.prefillSeconds,
+    });
+    expect(performance.fullLoadBatch).toBe(results.activeSessions);
+    expect(performance.peakComputeAndBandwidth.prefillSeconds).toBeLessThan(results.prefillSeconds);
+    expect(performance.peakComputeAndBandwidth.decodeTokPerSecSingle).toBeGreaterThan(results.decodeTokPerSecSingle);
+    expect(confidence.evidence.calibrated).toBe(false);
+    expect(confidence.evidence.failedStartupsBeforeGraphs.map((row) => row.observation.value)).toEqual([54.32, 51.39]);
+  });
+
+  it("respects the scheduler cap and reports a lost last session at the overlap endpoint", () => {
+    const capped = report({ model: "qwen3-8b", ctx: "256", n: "2" });
+    expect(capped.confidence.assumptions.capacityBound).toBe("scheduler");
+    expect(capped.confidence.sensitivity!.performance.fullLoadBatch).toBe(capped.results.schedulerLimit);
+    const { results } = report({ r: "0" });
+    const ov = results.overheadPerGpu;
+    const required = results.weightsPerGpuGiB + results.kvPerRequestClusterGiB / 2 + ov.totalGiB;
+    const reserve = 100 * (1 - (required + Math.min(ov.activationGiB, ov.samplerGiB) / 2) / 79.6);
+    const memory = report({ r: String(reserve) }).confidence.sensitivity!.memory;
+    expect(memory.configured.activeSessions).toBe(1);
+    expect(memory.simultaneousPeaks).toMatchObject({ fitsOneRequest: false, activeSessions: 0 });
+  });
+
+  it("retains overrides including zero and suppresses impossible ranges", () => {
+    const { confidence } = report({ ovh: "0", mbt: "100", off: "10", mem: "76", usd: "5", r: "12" });
+    expect(confidence.provenance.overrides).toEqual({ overheadGiB: 0, batchedTokens: 100, offloadGiB: 10, memoryGiB: 76, priceUsdPerHour: 5, reservePct: 12 });
+    expect(confidence.sensitivity!.memory.simultaneousPeaks).toBeNull();
+    const impossible = report({ mem: "4" });
+    expect(impossible.confidence).toMatchObject({ status: "invalid", sensitivity: null });
+    expect(impossible.results.decodeTokPerSecFullLoad).toBeNull();
+    expect(report({ eng: "sglang", r: "0" }).confidence.sensitivity).toBeNull();
+  });
+
+  it("does not convert a reserve shortfall into an achievable session count", () => {
+    const { results } = report({ eng: "sglang" });
+    const ov = results.overheadPerGpu;
+    const reserve = ov.totalGiB + Math.min(ov.activationGiB, ov.samplerGiB) / 2;
+    const { confidence } = report({ eng: "sglang", r: String(reserve / 79.6 * 100) });
+    const memory = confidence.sensitivity!.memory;
+    expect(memory.simultaneousPeaks).toMatchObject({
+      fitsReserve: false, fitsOneRequest: false, activeSessions: null, kvBudgetGiBPerGpu: memory.configured.kvBudgetGiBPerGpu,
+    });
+  });
+
+  it("keeps local imports distinct even with the same revision, and respects mounted performance settings", () => {
+    const scenario = parse(query).scenario;
+    const imported = { ...cfg.models.find((m) => m.id === scenario.modelId)!, id: "local" };
+    const custom = { ...cfg, performance: { ...cfg.performance, computeEfficiency: 1, memoryEfficiency: 1 } };
+    const { confidence } = buildReport(custom, [imported], { ...scenario, modelId: "local" }, "en")!;
+    expect(confidence.status).toBe("conditional");
+    expect(confidence.provenance.model).toMatchObject({ origin: "local-import", revision: imported.revision, importProvenance: null });
+    expect(confidence.sensitivity!.performance.configured).toEqual(confidence.sensitivity!.performance.peakComputeAndBandwidth);
+  });
+
+  it("distinguishes GPU emulation and unverified loading in the API", async () => {
+    const query = "model=mistral-5-nano&eng=zml&gpu=h100&w=mxfp4&n=2&ctx=32768&lang=en";
+    const api = await (await GET(new Request("http://localhost/api/estimate?" + query))).json();
+    expect(api.confidence).toEqual(report(Object.fromEntries(new URLSearchParams(query))).confidence);
+    expect(api.confidence).toMatchObject({ status: "conditional", assumptions: { weightSupport: "unverified", engineFileSupport: "unverified", gpuResidentSupport: "limited" } });
+    expect(api.results.performance.precision).toEqual({ attention: "BF16", weights: "FP8", experts: "BF16" });
+  });
+
   it.each([[1, 2], [32, 10], [320, 80]])("sizes H100s for %i sessions independently of the selected instance", (target, gpus) => {
     const r = report({ obj: "sessions", ns: String(target) });
     expect(r.parallelism.gpuCount).toBe(2);

@@ -799,6 +799,27 @@ input[type="range"].range-error {
   }
 }
 
+.confidence {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.confidence h3 { margin: 16px 0 4px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 15px; }
+.confidence p { margin: 8px 0; }
+.confidence ul { padding-left: 18px; }
+.confidence a { display: block; padding-block: 4px; }
+.confidence dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+}
+.confidence dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 640px) {
+  .confidence dl { grid-template-columns: 1fr; }
+  .confidence dd { margin-bottom: 6px; }
+}
+
+.confidence summary,
 .assumptions summary {
   cursor: pointer;
   font-weight: 600;
@@ -1359,6 +1380,8 @@ h3 {
 
   html { scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
   .page { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+  /* Keep the top of a tall focused panel visible above the fixed results bar. */
+  .tab-body { scroll-margin-top: 48px; }
   .result-summary-anchor { position: static; }
   .result-summary, .result-summary-anchor[data-visible="false"] .result-summary {
     display: flex;

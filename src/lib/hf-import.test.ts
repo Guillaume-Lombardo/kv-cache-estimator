@@ -210,6 +210,8 @@ describe("convertHfConfig", async () => {
     expect(yaml).toMatch(/^ {2}- id: gemma-4-31b/);
     expect(yaml).toContain("{ kind: sliding, count: 50");
     const parsed = parse(`models:\n${yaml}`) as { models: unknown[] };
-    expect(() => modelSchema.parse(parsed.models[0])).not.toThrow();
+    expect(modelSchema.parse(parsed.models[0]).importProvenance?.params).toBe(convertHfConfig(json).paramsSource);
+    const manual = convertHfConfig(json, { paramsB: 31, activeParamsB: 10 });
+    expect(manual.model.importProvenance).toEqual({ params: "option", activeParams: "option" });
   });
 });

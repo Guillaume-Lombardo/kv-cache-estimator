@@ -12,6 +12,31 @@ The UI, API and CLI share [calc.ts](../src/lib/calc.ts). It re-exports the publi
 
 The estimator uses only types from the [catalogue schema](catalogue.md#configuration-schema). File access stays in the server and CLI loader.
 
+## Ranges and confidence
+
+The **Ranges and confidence** panel, JSON export, API and CLI share [one assessment](../src/lib/confidence.ts). The top-level `confidence` object describes the selected instance at full context. Workload feasibility and each sizing row retain their own diagnostics. The planner never uses range endpoints to select hardware.
+
+- `status` is `invalid` on any blocking issue, with `sensitivity: null` even if raw arithmetic yields positive throughput. Otherwise it is `conditional` for warnings, an uncertain architecture, imports, missing revision or checkpoint, or fallback assumptions about routing, MLA dimensions or sparse selection. Inspect `reasons` and the existing issue codes. Even `theoretical` means uncalibrated.
+- `provenance` separates catalogue profiles (including mounted files), browser imports, [parameter sources](catalogue.md#import-a-model) and user overrides. Architecture and engine confidence describe those inputs only and default to high in the schema. The architecture revision does not pin an alternate checkpoint. Optional overrides are null when absent. Reserve counts as an override when different from the configured default, offload when positive. A manually entered value carries no measurement guarantee.
+- `assumptions` records the loading and GPU paths, configured efficiencies and the binding capacity limit. The performance endpoints also report the dominant decode cost. The two comparisons below vary independently. They are sensitivity checks, with no probability or error coverage. Real workloads can be slower or use more memory than either case.
+
+| Sensitivity | Configured endpoint | Alternative endpoint |
+|---|---|---|
+| `memory` | Fixed runtime and graphs plus the larger of activation and sampler peaks | `simultaneousPeaks` adds both peaks, as if both sets of buffers remained live. Recompute the busiest GPU’s KV budget and scheduler-capped active sessions. A manual runtime replaces both estimates, so this endpoint is null. |
+| `performance` | Catalogue memory and compute efficiencies at batch one and the configured full batch, plus one idle prefill | `peakComputeAndBandwidth` sets both efficiencies to 1. GPU counts, context, batch, communication times and lack of overlap stay fixed. This is an ideal hardware scenario. |
+
+For a static memory fraction, simultaneous peaks can exceed the reserve while the nominal KV budget stays unchanged. In that case `fitsReserve` is false and the alternate active count is null. With runtime inside the budget, losing the last session yields zero. Neither outcome changes the configured estimate.
+
+`evidence.failedStartupsBeforeGraphs` contains the two [offline comparisons](benchmarks.md#public-observations) with their original environments and source links. These are separate examples, even when identifiers match. Both vLLM startups failed after profiling KV memory and before serving requests. They establish neither usable capacity nor a throughput or latency correction.
+
+### Compute precision and engine support
+
+The GPU entry for the resident weight format selects the rate. A limited GPU path uses the 16-bit proxy, as does a missing peak for the requested precision. The catalogue can distinguish MXFP4 and NVFP4 on the same GPU. An engine or vendor restriction still affects compatibility and can block a scenario. It does not by itself imply dequantization. Explicit load-time conversions select the resident format first. Native mixed projections use their own GPU path. These are modelling choices, not a trace of a running kernel.
+
+For H100 and ZML, the pinned [dispatcher](https://github.com/zml/zml/blob/3500e88cf84e0e98d37b0f6048e6af9d33bc6108/zml/moe/moe.zig#L96-L101) falls through to [generic Triton with BF16 activations](https://github.com/zml/zml/blob/3500e88cf84e0e98d37b0f6048e6af9d33bc6108/zml/moe/triton.zig#L43-L45) for MXFP4 experts. LLMD loading remains unverified. Previously this uncertainty hid the GPU limitation and selected FP8 (1,979 TFLOPS). The corrected proxy uses BF16 (989 TFLOPS) while keeping packed MXFP4 storage.
+
+Reproduce with `pnpm run estimate model=mistral-5-nano gpu=h100 n=2 tp=2 eng=zml w=mxfp4 kv=bf16 ctx=32768`. Against the previous calculation, expert prefill rises from 64.82 to 129.71 ms and total prefill from 331.00 to 395.89 ms. Shared FP8 projections stay at 181.71 ms. Active capacity (150) and decode (306.97 tok/s alone, 8,718.20 tok/s at full load) are unchanged for this example. All figures are predictions.
+
 ## Inputs
 
 | Input | Control |

@@ -1,4 +1,5 @@
 import { collectIssues, estimate, GIB } from "./calc";
+import { estimateConfidence } from "./confidence";
 import type { AppConfig, ModelSpec } from "./config-schema";
 import type { Lang } from "./i18n";
 import { estimatePerf } from "./perf";
@@ -46,6 +47,7 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
   return {
     scenario: s,
     adjustments,
+    confidence: estimateConfidence(cfg, s, input, est, perf, issues),
     model: { id: input.model.id, name: input.model.name, source: input.model.source, revision: input.model.revision },
     gpu: { id: input.gpu.id, name: input.gpu.name, memoryGiB: gib(est.memory.gpuBytes) },
     engine: input.engine.name,

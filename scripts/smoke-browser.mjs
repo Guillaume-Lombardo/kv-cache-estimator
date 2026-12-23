@@ -83,6 +83,8 @@ try {
   const api = await page.request.get(`${origin}${basePath}/api/estimate?${query}&lang=fr`);
   assert.equal(api.status(), 200);
   const report = await api.json();
+  assert.deepEqual(exported.confidence, report.confidence);
+  assert.equal(report.confidence.sensitivity.performance.fullLoadBatch, report.results.activeSessions);
   assert.equal(exported.scenario.ctx, 65536);
   assert.equal(exported.sizing.objective, "sessions");
   const plan = (r) => r.sizing.rows.find((row) => row.gpuId === "h100").plan;
@@ -112,6 +114,14 @@ try {
   assert.equal(new URL(page.url()).searchParams.get("model"), "qwen3-8b-import-2");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kv-estimator:imported")));
   assert.deepEqual(saved.map((m) => [m.id, m.paramsB]), [["qwen3-8b-import", 9], ["qwen3-8b-import-2", 10]]);
+
+  const [localDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /Export JSON/ }).click(),
+  ]);
+  const local = JSON.parse(await readFile(await localDownload.path(), "utf8"));
+  assert.equal(local.confidence.provenance.model.origin, "local-import");
+  assert.equal(local.confidence.provenance.model.importProvenance.params, "option");
 
   // Replay the same journey in isolated browsers so pins, imports and tab preferences cannot leak.
   for (const width of [1440, 320]) {
@@ -193,6 +203,18 @@ try {
     await memory.fill("-1");
     await memory.press("Tab");
     assert.equal(param("mem"), "79.25");
+    const confidence = journey.locator(".confidence");
+    const summary = confidence.locator("summary");
+    await summary.press("Enter");
+    assert.match(await confidence.innerText(), /Fourchettes et confiance/);
+    assert.match(await confidence.innerText(), /Surcharges utilisateur · VRAM/);
+    await fits();
+    await button("Switch to English").click();
+    await confidence.getByText(/Ranges and confidence/).waitFor();
+    assert.match(await confidence.innerText(), /theoretical peak at 100%/);
+    await fits();
+    await button("Passer en français").click();
+    await summary.press("Enter");
     await button(/Épingler$/).click();
     await journey.locator("#tab-compare:focus").waitFor();
     await journey.locator("#ctx").fill("8192");

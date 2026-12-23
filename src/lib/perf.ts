@@ -1,4 +1,4 @@
-import { decoderLayers, isMoE, weightBytes, weightSupport, type Estimate, type EstimateInput } from "./calc";
+import { decoderLayers, isMoE, weightBytes, type Estimate, type EstimateInput } from "./calc";
 import type { GpuSpec, PerformanceSettings, WeightFormat } from "./config-schema";
 
 /** Critical path in seconds. Operations run in series, with a separate roofline for each. */
@@ -38,11 +38,15 @@ export interface PerfEstimate {
   at: (batch: number, prefillUtil?: number) => DecodePoint;
 }
 
-/** Tensor-core throughput for the weight format (emulated FP4 uses BF16). */
-export function computeTflops(gpu: GpuSpec, wf: WeightFormat, emulated: boolean): { tflops: number; label: string } {
+/** Use the GPU path for the resident format. Engine compatibility does not select a math rate. */
+export function computeTflops(
+  gpu: GpuSpec,
+  wf: Pick<WeightFormat, "id" | "compute">,
+  emulated = gpu.weightFormats[wf.id]?.level === "limited",
+): { tflops: number; label: string } {
   const t = gpu.tflops;
   if (!emulated && wf.compute === "fp4" && t.fp4) return { tflops: t.fp4, label: "FP4" };
-  if (!emulated && (wf.compute === "fp4" || wf.compute === "fp8") && t.fp8) return { tflops: t.fp8, label: "FP8" };
+  if (!emulated && wf.compute === "fp8" && t.fp8) return { tflops: t.fp8, label: "FP8" };
   return { tflops: t.bf16, label: gpu.id === "v100" ? "FP16" : "BF16" };
 }
 
@@ -159,16 +163,15 @@ function communication(input: EstimateInput, { tp, pp }: Estimate, perf: Perform
 const elapsed = (t: OperationTimes) => t.weights + t.experts + t.attention + t.communication;
 
 export function estimatePerf(input: EstimateInput, est: Estimate, perf: PerformanceSettings): PerfEstimate {
-  const { model: m, gpu, engine, gpuCount: n, weightFormat, mode, contextTokens: ctx } = input;
+  const { model: m, gpu, gpuCount: n, weightFormat, mode, contextTokens: ctx } = input;
   const { tp, pp } = est;
   const dp = mode === "dp-ep" ? n : 1;
   const wf = input.memoryWeightFormat ?? weightFormat;
-  const limited = (id: string) => weightSupport(gpu, engine, id).level === "limited";
-  const expert = computeTflops(gpu, wf, limited(weightFormat.id));
+  const expert = computeTflops(gpu, wf);
   const bits = wf.id === m.nativeWeightFormat && m.nativeNonExpertBitsPerParam;
   const sharedFormat = bits && bits >= 16 ? "bf16" : "fp8";
-  const shared = bits ? computeTflops(gpu, { ...wf, compute: sharedFormat }, limited(sharedFormat)) : expert;
-  const attention = computeTflops(gpu, wf, true);
+  const shared = bits ? computeTflops(gpu, { id: sharedFormat, compute: sharedFormat }) : expert;
+  const attention = computeTflops(gpu, { id: "bf16", compute: "bf16" });
   const rate = (op: typeof expert) => op.tflops * 1e12 * perf.computeEfficiency;
   const bandwidth = gpu.bandwidthTBs * 1e12 * perf.memoryEfficiency;
   const comm = communication(input, est, perf);
