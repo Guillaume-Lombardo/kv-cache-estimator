@@ -1,0 +1,30 @@
+[
+  {
+    "id": "vllm-27604",
+    "scenario": { "model": "llama-3.1-8b", "gpu": "h100", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "fp8", "ctx": 131072, "mbt": 8192, "r": 10 },
+    "point": { "metric": "kvBudgetGiBPerGpu", "batch": 0, "cudaGraphsInBudget": false },
+    "observation": {
+      "source": "https://github.com/vllm-project/vllm/issues/27604",
+      "checkpoint": "meta-llama/Llama-3.1-8B-Instruct (revision=None)",
+      "engineVersion": "0.11.0",
+      "environment": "H100 80GB HBM3, driver 570.133.20, FP8 KV, startup before FlashInfer failure",
+      "statistic": "sample",
+      "split": "compare",
+      "value": 54.32
+    }
+  },
+  {
+    "id": "vllm-42510",
+    "scenario": { "model": "llama-3.1-8b", "gpu": "h100", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 131072, "mbt": 8192, "r": 10 },
+    "point": { "metric": "kvBudgetGiBPerGpu", "batch": 0, "cudaGraphsInBudget": false },
+    "observation": {
+      "source": "https://github.com/vllm-project/vllm/issues/42510",
+      "checkpoint": "LLM-Research/Meta-Llama-3___1-8B-Instruct (ModelScope, revision=None)",
+      "engineVersion": "0.14.1",
+      "environment": "H100 80GB HBM3, driver 570.124.06, auto KV, block size 1, startup before cache initialization failure",
+      "statistic": "sample",
+      "split": "compare",
+      "value": 51.39
+    }
+  }
+]

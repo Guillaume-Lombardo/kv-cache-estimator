@@ -69,6 +69,8 @@ The report adds `adjustments`, an array of nonblocking query corrections with `p
 
 Unknown identifiers return HTTP 400 (exit code 2 for the CLI). The interface instead falls back and explains each correction in the messages panel, in the selected language. Models imported in this browser are resolved before checking the link; they remain unavailable to the API and CLI unless added to their catalogue.
 
+Compare offline measurements with `pnpm run benchmark benchmarks/vllm.json`. The [benchmark protocol](docs/benchmarks.md) includes a collection plan, metric definitions and independent validation of local calibration factors.
+
 ## How it works
 
 Each GPU's memory is split the way the engine splits it. KV memory determines how many sessions can stay resident. The scheduler sets an additional limit on simultaneous decoding.
