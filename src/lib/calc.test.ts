@@ -451,6 +451,13 @@ describe("performance", async () => {
     });
   });
 
+  it("keeps the hardware rate for unverified FP8 projections in ZML", () => {
+    const i = input(cfg, { gpu: "b200", engine: "zml", model: "deepseek-v4-pro", wf: "mxfp4", gpuCount: 16, contextTokens: 131072 });
+    expect(estimatePerf(i, estimate(i), cfg.performance)).toMatchObject({
+      weightLabel: "FP8", computeLabel: "FP4", attentionLabel: "BF16",
+    });
+  });
+
   it("separates mixed expert formats and adds the operation times at each concurrency", () => {
     const i = input(cfg, { gpu: "b200", model: "deepseek-v4-flash", wf: "mxfp4", gpuCount: 4, contextTokens: 131072 });
     const p = estimatePerf(i, estimate(i), cfg.performance);

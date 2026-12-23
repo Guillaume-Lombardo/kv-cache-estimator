@@ -163,12 +163,11 @@ export function estimatePerf(input: EstimateInput, est: Estimate, perf: Performa
   const { tp, pp } = est;
   const dp = mode === "dp-ep" ? n : 1;
   const wf = input.memoryWeightFormat ?? weightFormat;
-  const limited = weightSupport(gpu, engine, weightFormat.id).level === "limited";
-  const expert = computeTflops(gpu, wf, limited);
+  const limited = (id: string) => weightSupport(gpu, engine, id).level === "limited";
+  const expert = computeTflops(gpu, wf, limited(weightFormat.id));
   const bits = wf.id === m.nativeWeightFormat && m.nativeNonExpertBitsPerParam;
   const sharedFormat = bits && bits >= 16 ? "bf16" : "fp8";
-  const shared = bits ? computeTflops(gpu, { ...wf, compute: sharedFormat },
-    weightSupport(gpu, engine, sharedFormat).level !== "native") : expert;
+  const shared = bits ? computeTflops(gpu, { ...wf, compute: sharedFormat }, limited(sharedFormat)) : expert;
   const attention = computeTflops(gpu, wf, true);
   const rate = (op: typeof expert) => op.tflops * 1e12 * perf.computeEfficiency;
   const bandwidth = gpu.bandwidthTBs * 1e12 * perf.memoryEfficiency;
