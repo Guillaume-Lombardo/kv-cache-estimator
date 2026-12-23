@@ -143,6 +143,7 @@ interface ParamEstimate {
   embeddings: number;
   /** LongCat over-encoding input tables. */
   overEncoding: number;
+  engram: number;
 }
 
 /** Estimate parameters from dimensions (attention + MLP/MoE + linear layers). */
@@ -226,7 +227,7 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
   const active = embeddings + attention + dense + routedActive + sharedP + router;
   const routing = !moeBlocks.length && moeLayers > 0 && topk > 0 && topk <= experts
     ? { experts, topK: topk, layers: moeLayers } : undefined;
-  return { total, active, routed, embeddings, overEncoding, routing };
+  return { total, active, routed, embeddings, overEncoding, engram, routing };
 }
 
 function isLongCat(t: Json): boolean {
@@ -665,6 +666,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     vocabSize: vocab,
     ...(tied ? { tiedEmbeddings: true } : {}),
     ...(extraUnq > 0.05 ? { extraUnquantizedParamsB: round(extraUnq, 2) } : {}),
+    ...(est.engram ? { lookupParamsB: est.engram / 1e9 } : {}),
     ...(ngramParams ? { ngramParamsB: ngramParams / 1e9 } : {}),
     // LongCat's over-encoding tables are input lookups held by the first pipeline stage.
     ...(!ngramParams && est.overEncoding > 0

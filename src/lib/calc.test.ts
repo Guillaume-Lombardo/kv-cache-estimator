@@ -399,6 +399,8 @@ describe("performance", async () => {
     expect(eight.single.seconds.attention).toBe(eight.at(8).seconds.attention);
     expect(eight.at(9).seconds.attention).toBeCloseTo(2 * eight.single.seconds.attention, 9);
     expect(eight.at(8, 0.999).seconds.attention).toBe(eight.at(1, 0.999).seconds.attention);
+    const volume = 120 * 131072 * 7168 * 2 * 8 / 16;
+    expect(sixteen.prefill.communication).toBeCloseTo(120 * 40e-6 * 8 + volume * (7 / 900e9 + 8 / 50e9), 8);
     expect(eight.prefill.communication).toBeCloseTo(120 * (8e-6 * 8 + 131072 * 7168 * 2 * 7 / 900e9), 8);
   });
 
@@ -428,6 +430,25 @@ describe("performance", async () => {
       expect(p.at(16).seconds.communication).toBeCloseTo(time(16), 10);
       expect(p.prefill.communication).toBeCloseTo(time(8192), 10);
     }
+  });
+
+  it("streams only non-lookup weights and reads shared index keys without storing them twice", () => {
+    const i = input(cfg, { gpu: "b200", model: "deepseek-v4.1-flash", wf: "mxfp4", gpuCount: 8, contextTokens: 131072 });
+    const e = estimate(i);
+    const p = estimatePerf(i, e, cfg.performance);
+    const shared = e.weights.totalBytes - 543.6e9 * 4.25 / 8 - 196.6138496e9;
+    const bw = i.gpu.bandwidthTBs * 1e12 * cfg.performance.memoryEfficiency;
+    expect(p.single.seconds.weights).toBeCloseTo(shared / 8 / bw, 10);
+    const data = (40 * 128 + 38 * 512) * 512 * 2;
+    const index = (3 / 2 + 1 + 4) * 131072 * 68;
+    expect(p.single.seconds.attention).toBeCloseTo((data + index) / bw, 10);
+  });
+
+  it("keeps shared FP8 projections native when Hopper emulates FP4 experts", () => {
+    const i = input(cfg, { gpu: "h100", model: "deepseek-v4-pro", wf: "mxfp4", gpuCount: 8, contextTokens: 131072 });
+    expect(estimatePerf(i, estimate(i), cfg.performance)).toMatchObject({
+      weightLabel: "FP8", computeLabel: "BF16", attentionLabel: "BF16",
+    });
   });
 
   it("separates mixed expert formats and adds the operation times at each concurrency", () => {

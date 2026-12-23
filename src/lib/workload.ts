@@ -1,7 +1,7 @@
 import { collectIssues, estimate, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, GpuSpec } from "./config-schema";
 import { tr } from "./i18n";
-import { estimatePerf, prefillFlops, type PerfEstimate } from "./perf";
+import { estimatePerf, type PerfEstimate } from "./perf";
 import { formatsFor, gpuCountOptions, instanceInputs, type SizingBase } from "./planning";
 import { DEFAULT_TARGET_SESSIONS, type Scenario, type Workload } from "./scenario";
 
@@ -43,7 +43,6 @@ export interface InstanceModel {
   kvCapacity: number;
   capacity: number;
   perf: PerfEstimate;
-  prefillFlopsPerRequest: number;
   /** Prefill time of one prompt on an idle instance, in seconds. */
   singlePrefillSeconds: number;
   prefillServiceSeconds: number;
@@ -62,7 +61,6 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   const perf = estimatePerf(avgInput, est, cfg.performance);
   const promptInput = { ...input, contextTokens: w.inputTokens };
   const promptEst = estimate(promptInput);
-  const prefillFlopsPerRequest = prefillFlops(input, w.inputTokens);
   const prompt = estimatePerf(promptInput, promptEst, cfg.performance);
   return {
     input,
@@ -70,7 +68,6 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
     kvCapacity: est.sessions,
     capacity: est.activeSessions,
     perf,
-    prefillFlopsPerRequest,
     singlePrefillSeconds: prompt.prefillSeconds,
     prefillServiceSeconds: prompt.prefillServiceSeconds,
     promptKvBytes: promptEst.kv.perRequestClusterBytes,

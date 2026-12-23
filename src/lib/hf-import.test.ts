@@ -21,6 +21,7 @@ describe("convertHfConfig", async () => {
     const ref = catalog.find((m) => (json.revision && m.revision === json.revision) || (json.repo && m.source === json.repo));
     if (!ref) return; // Mistral params.json: no revision
     expect(modelSchema.parse(model).layers).toEqual(ref.layers);
+    expect(model.lookupParamsB).toEqual(ref.lookupParamsB);
     expect(model.routing).toEqual(ref.routing);
     expect(model.hiddenSize).toBe(ref.hiddenSize);
     expect(model.attentionHeads).toBe(ref.attentionHeads);
@@ -129,6 +130,7 @@ describe("convertHfConfig", async () => {
     const { model } = convertHfConfig(json);
     const text = json.config.text_config;
     const base = convertHfConfig({ ...text, engram_num_embeddings: [] }).model;
+    expect(model.lookupParamsB).toBe((384006168 + 384016682) * 256 / 1e9);
     expect(model.paramsB - base.paramsB).toBeCloseTo((384006168 + 384016682) * 256 / 1e9, 1);
     expect(model.activeParamsB).toBe(base.activeParamsB);
   });

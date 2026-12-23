@@ -46,6 +46,7 @@ Layer kinds are `full`, `sliding` (`window`), `mla` (`kvLoraRank`, `ropeHeadDim`
 
 Optional performance fields come from the matching snapshots in `config/upstream`. They do not change cache or weight allocation.
 
+- `lookupParamsB` excludes other lookup tables (Engram and LongCat 2.0) from streamed weight reads at non-expert precision. Unlike `ngramParamsB`, it makes no assumption about pipeline placement.
 - `routing: { experts, topK, layers }` describes uniform routed experts and active fan-out per token. Variable per-block routing is left unspecified.
 - MLA groups accept `qkNopeHeadDim` and `vHeadDim`. The importer uses the hybrid MLA dimensions for ERNIE and the regular attention dimensions elsewhere.
 - `full`, `mla` and `compressed` accept `topK` and `indexScoreDim`. The latter is the number of elements scored per candidate, from index heads × dimension divided by pooling. It is omitted on layers reusing a selection. GLM-5.3 uses 2048 tokens on all 78 layers and scores keys on 21. GLM-5.3-Flash treats the budget as tokens and amortizes the key scan over four tokens. A partial Kimi DSA list only limits the indexed subset.

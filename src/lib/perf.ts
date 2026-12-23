@@ -35,8 +35,6 @@ export interface PerfEstimate {
     uncappedIndex: boolean;
     sparseTopK: number[];
   };
-  /** Aggregate weight-format peak after MFU. Never used as an attention rate. */
-  instanceFlopsPerSec: number;
   at: (batch: number, prefillUtil?: number) => DecodePoint;
 }
 
@@ -101,7 +99,11 @@ function kvTraffic({ model, engine, contextTokens: ctx, kvFormat }: EstimateInpu
     } else if (g.kind === "compressed") {
       const ratio = g.compressRatio ?? g.sharedRatio;
       const entries = ratio ? Math.ceil(ctx / ratio) : 0;
-      bytes = (Math.min(ctx, g.window) + Math.min(entries, g.topK ?? entries)) * g.headDim * b + entries * (g.extraBytesPerEntry ?? 0);
+      const source = g.sharedRatio && g.indexScoreDim
+        ? model.layers.find((s) => s.kind === "compressed" && s.compressRatio === ratio && s.extraBytesPerEntry)
+        : g;
+      const indexBytes = source?.kind === "compressed" ? source.extraBytesPerEntry ?? 0 : 0;
+      bytes = (Math.min(ctx, g.window) + Math.min(entries, g.topK ?? entries)) * g.headDim * b + entries * indexBytes;
     } else if (g.kind === "sliding" && engine.features.slidingWindowAttention === true) {
       bytes = Math.ceil(g.kvHeads / est.tp) * (g.headDim + (g.headDimV ?? g.headDim)) * b * Math.min(ctx, g.window);
     } else if (g.kind === "full" && (g.topK || g.kvShared)) {
@@ -136,7 +138,14 @@ function communication(input: EstimateInput, { tp, pp }: Estimate, perf: Perform
     perToken += calls * vectors * m.hiddenSize * 2 * l.secondsPerByte;
   };
   if (mode === "dp-ep" && n > 1) {
-    add(0, n - 1, 2 * (m.routing?.layers ?? decoderLayers(m)), (m.routing?.topK ?? 1) * (n - 1) / n);
+    // Uniform destinations. The last rank can be in a partially populated domain.
+    // Charge one collective startup and serialize the payload shares on their actual links.
+    const calls = 2 * (m.routing?.layers ?? decoderLayers(m));
+    startup = calls * link(gpu, perf, 0, n - 1).latency;
+    const bytesPerPeer = calls * (m.routing?.topK ?? 1) * m.hiddenSize * 2 / n;
+    for (let peer = 0; peer < n - 1; peer++) {
+      perToken += bytesPerPeer * link(gpu, perf, peer, n - 1).secondsPerByte;
+    }
   } else {
     for (let stage = 0; stage < pp; stage++) {
       const start = stage * tp;
@@ -157,7 +166,9 @@ export function estimatePerf(input: EstimateInput, est: Estimate, perf: Performa
   const limited = weightSupport(gpu, engine, weightFormat.id).level === "limited";
   const expert = computeTflops(gpu, wf, limited);
   const bits = wf.id === m.nativeWeightFormat && m.nativeNonExpertBitsPerParam;
-  const shared = bits ? computeTflops(gpu, { ...wf, compute: bits >= 16 ? "bf16" : "fp8" }, limited) : expert;
+  const sharedFormat = bits && bits >= 16 ? "bf16" : "fp8";
+  const shared = bits ? computeTflops(gpu, { ...wf, compute: sharedFormat },
+    weightSupport(gpu, engine, sharedFormat).level !== "native") : expert;
   const attention = computeTflops(gpu, wf, true);
   const rate = (op: typeof expert) => op.tflops * 1e12 * perf.computeEfficiency;
   const bandwidth = gpu.bandwidthTBs * 1e12 * perf.memoryEfficiency;
@@ -165,14 +176,16 @@ export function estimatePerf(input: EstimateInput, est: Estimate, perf: Performa
   const kv = kvTraffic(input, est);
   const active = m.activeParamsB ?? m.paramsB;
   const routed = isMoE(m) ? Math.min(m.expertParamsB ?? m.paramsB, m.paramsB) : 0;
-  const residual = active - (m.paramsB - routed - (m.ngramParamsB ?? 0));
+  const lookup = (m.ngramParamsB ?? 0) + (m.lookupParamsB ?? 0);
+  const residual = active - (m.paramsB - routed - lookup);
   const fraction = m.routing ? m.routing.topK / m.routing.experts
     : routed && residual > 0 ? Math.min(1, residual / routed) : active / m.paramsB;
   const activeExperts = Math.min(active, routed * fraction);
   const w = weightBytes(m, wf);
   const expertBytes = Math.min(w.quantized, routed * 1e9) * w.bits / 8;
   // Lookup tables stay resident, but a token only reads a few n-gram rows.
-  const tableBytes = (m.ngramParamsB ?? 0) * 1e9 * (m.ngramUnquantized ? 2 : w.bits / 8);
+  const tableBits = bits || w.bits;
+  const tableBytes = ((m.lookupParamsB ?? 0) * tableBits + (m.ngramParamsB ?? 0) * (m.ngramUnquantized ? 16 : tableBits)) * 1e9 / 8;
   const sharedBytes = Math.max(0, w.bytes - expertBytes - tableBytes);
   // Independent uniform routing. At least one selected expert lands on the busiest EP rank.
   const accessed = (tokens: number) => {
@@ -227,6 +240,6 @@ export function estimatePerf(input: EstimateInput, est: Estimate, perf: Performa
       uncappedIndex: m.layers.some((g) => g.kind === "mla" && !!g.extraBytesPerToken && !g.topK),
       sparseTopK: [...new Set(m.layers.flatMap((g) => "topK" in g && g.topK ? [g.topK] : []))],
     },
-    instanceFlopsPerSec: n * rate(expert), at: point,
+    at: point,
   };
 }

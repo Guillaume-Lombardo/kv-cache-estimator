@@ -2046,6 +2046,7 @@ models:
     paramsB: 748
     activeParamsB: 16
     expertParamsB: 543.6
+    lookupParamsB: 196.6138496
     routing: { experts: 384, topK: 6, layers: 40 }
     hiddenSize: 5120
     vocabSize: 129280
@@ -2906,6 +2907,7 @@ models:
     paramsB: 1658
     activeParamsB: 48
     expertParamsB: 1468.8
+    lookupParamsB: 135
     hiddenSize: 8192
     vocabSize: 163840
     attentionHeads: 64
