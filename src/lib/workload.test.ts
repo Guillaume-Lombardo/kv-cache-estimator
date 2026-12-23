@@ -125,11 +125,57 @@ describe("workload", async () => {
   it("sizes prefill and decode pools separately for P/D disaggregation", () => {
     const a = analyzeWorkload(cfg, inputFor({ model: "qwen3-32b", gpu: "h100", ctx: "16384" }), { ...w, requestsPerSec: 8 });
     const d = a.disaggregated!;
-    expect(d.prefillReplicas).toBeGreaterThanOrEqual(1);
-    expect(d.decodeReplicas).toBeGreaterThanOrEqual(1);
+    // The network has headroom, so compute and memory still determine the pool sizes.
+    expect(d).toMatchObject({ prefillReplicas: 3, decodeReplicas: 10 });
     expect(d.gpus).toBe(d.prefillReplicas + d.decodeReplicas);
     expect(d.kvTrafficBytesPerSec).toBeCloseTo(8 * a.model.promptKvBytes, 0);
     expect(d.decode.prefillUtil).toBe(0);
+  });
+
+  describe("P/D network capacity", () => {
+    const input = inputFor({ model: "qwen3-8b", gpu: "b200", ctx: "8192" });
+    const load = { ...w, inputTokens: 4000, outputTokens: 10, requestsPerSec: 200 };
+
+    it("sizes decode for incoming KV traffic and updates load and cost", () => {
+      const a = analyzeWorkload(cfg, input, load, 2);
+      const d = a.disaggregated!;
+      expect(d.kvTrafficBytesPerSec).toBe(117_964_800_000);
+      expect(d.kvTransferSeconds).toBeCloseTo(a.model.promptKvBytes / 50e9, 9);
+      expect(d).toMatchObject({ prefillReplicas: 15, decodeReplicas: 3, gpus: 18 });
+      expect(d.decode).toEqual(instanceLoad(a.model, load, 200 / 3, false));
+      expect(a.cost.disaggregated!.usdPerHour).toBe(36);
+    });
+
+    // Each two-GPU instance can send or receive exactly ten 4k prompts per second.
+    const pair = inputFor({ model: "qwen3-8b", gpu: "b200", ctx: "8192", n: "2", tp: "2" });
+    const limited = { ...cfg, performance: { ...cfg.performance, networkGBsPerGpu: 2.94912 } };
+
+    it("accepts equality and scales both pools above the combined GPU bandwidth", () => {
+      const at = (requestsPerSec: number) => analyzeWorkload(limited, pair, { ...load, requestsPerSec }).disaggregated!;
+      expect(at(10)).toMatchObject({ prefillReplicas: 1, decodeReplicas: 1, gpus: 4, kvTransferSeconds: 0.1 });
+      const above = at(10.01);
+      expect(above).toMatchObject({ prefillReplicas: 2, decodeReplicas: 2, gpus: 8, kvTransferSeconds: 0.1 });
+      expect(above.prefillUtil).toBeCloseTo(at(5.005).prefillUtil, 9);
+      expect(above.ttftSeconds).toBeCloseTo(at(5.005).ttftSeconds, 9);
+    });
+
+    it("keeps the replica ceiling inclusive even when network bandwidth is limiting", () => {
+      const max = 65_536;
+      const at = (requestsPerSec: number) => analyzeWorkload(limited, pair, { ...load, requestsPerSec });
+      expect(at(10 * max).disaggregated).toMatchObject({ prefillReplicas: max, decodeReplicas: max });
+      const over = at(10 * max + 1);
+      expect(over.disaggregated).toBeNull();
+      expect(over.cost.disaggregated).toBeNull();
+      expect(over.aggregated).not.toBeNull();
+    });
+
+    it("keeps aggregate sizing independent of the network and respects tighter prefill targets", () => {
+      const fast = analyzeWorkload(cfg, pair, { ...load, requestsPerSec: 10, ttftSeconds: 0.12 });
+      const slow = analyzeWorkload(limited, pair, { ...load, requestsPerSec: 10, ttftSeconds: 0.12 });
+      expect(fast.disaggregated).toMatchObject({ prefillReplicas: 1, decodeReplicas: 1 });
+      expect(slow.disaggregated).toBeNull();
+      expect(slow.aggregated).toEqual(fast.aggregated);
+    });
   });
 
   it("prices the deployment per hour and per million tokens", () => {
