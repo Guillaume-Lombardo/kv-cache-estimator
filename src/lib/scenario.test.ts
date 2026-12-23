@@ -108,6 +108,53 @@ describe("link normalization", async () => {
     expect(adjustmentMessage(a, "en", cfg, cfg.models)).toContain("Link: model “doesnotexist” — unknown identifier → Qwen3-32B");
   });
 
+  const query = { model: "qwen3-32b", gpu: "h100", n: "2", ctx: "65536" };
+  const report = (params: QueryParams) => buildReport(cfg, cfg.models, parse({ ...query, ...params }).scenario, "en")!;
+
+  it.each([[1, 2], [32, 10], [320, 80]])("sizes H100s for %i sessions independently of the selected instance", (target, gpus) => {
+    const r = report({ obj: "sessions", ns: String(target) });
+    expect(r.parallelism.gpuCount).toBe(2);
+    expect(r.workload.aggregated?.gpus).toBe(2);
+    expect(r.sizing).toMatchObject({ version: 1, objective: "sessions", targetSessions: target });
+    expect(r.sizing.rows).toHaveLength(cfg.gpus.length);
+    const row = r.sizing.rows.find((row) => row.gpuId === "h100")!;
+    expect(row).not.toHaveProperty("gpu");
+    const plan = row.plan!;
+    expect(plan).toMatchObject({ gpus, concurrency: target, weightFormat: "bf16", kvFormat: "bf16", disaggregatedGpus: null });
+    expect(plan.replicas * plan.gpusPerInstance).toBe(gpus);
+    expect(plan.capacity).toBeGreaterThanOrEqual(target);
+    expect(plan.capacity).toBe(plan.replicas * Math.min(plan.kvCapacityPerInstance, plan.schedulerLimitPerInstance));
+    expect(plan.cost?.usdPerHour).toBeCloseTo(gpus * 3.3);
+  });
+
+  it("applies memory and price overrides only to the selected card", () => {
+    const standard = report({ obj: "sessions" }).sizing;
+    const custom = report({ obj: "sessions", usd: "2", mem: "64" }).sizing;
+    const h100 = custom.rows.find((r) => r.gpuId === "h100")!.plan!;
+    expect(h100.schedulerLimitPerInstance).toBe(256);
+    expect(h100.gpus).toBeGreaterThan(10);
+    expect(h100.cost?.usdPerHour).toBe(2 * h100.gpus);
+    expect(custom.rows.filter((r) => r.gpuId !== "h100")).toEqual(standard.rows.filter((r) => r.gpuId !== "h100"));
+  });
+
+  it("uses load targets by default and exposes unreachable cards without a placeholder plan", () => {
+    const load = report({ ns: "320", usd: "2" }).sizing;
+    expect(load).toMatchObject({ objective: "load", targetSessions: null });
+    const h100 = load.rows.find((r) => r.gpuId === "h100")!.plan!;
+    expect(h100.cost?.usdPerHour).toBe(2 * h100.gpus);
+    expect(h100.disaggregatedGpus).toBeGreaterThan(0);
+    expect(h100.capacity).toBe(h100.replicas * Math.min(h100.kvCapacityPerInstance, h100.schedulerLimitPerInstance));
+    const impossible = report({ obj: "load", in: "65536" });
+    expect(impossible.workload.infeasible).toBe("request-exceeds-context");
+    expect(impossible.sizing.rows.every((row) => row.plan === null && row.note?.includes("targets unreachable"))).toBe(true);
+  });
+
+  it("uses the last occurrence before validating identifiers and sizing", async () => {
+    const response = await GET(new Request("http://localhost/api/estimate?model=nope&model=qwen3-32b&gpu=h100&ctx=4096&ctx=8192&obj=load&obj=sessions"));
+    expect(await response.json()).toMatchObject({ scenario: { ctx: 8192 }, sizing: { objective: "sessions", targetSessions: 32 } });
+    expect((await GET(new Request("http://localhost/api/estimate?model=qwen3-32b&model=nope"))).status).toBe(400);
+  });
+
   it("adds corrections to reports and continues rejecting unknown identifiers", async () => {
     const { scenario, adjustments } = parse({ model: "qwen3-32b", gpu: "h100", n: "3", tp: "2" });
     expect(buildReport(cfg, cfg.models, scenario, "en", adjustments)?.adjustments).toEqual(adjustments);

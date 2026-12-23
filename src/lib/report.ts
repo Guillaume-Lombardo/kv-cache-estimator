@@ -3,7 +3,7 @@ import type { AppConfig, ModelSpec } from "./config-schema";
 import type { Lang } from "./i18n";
 import { estimatePerf } from "./perf";
 import { launchCommand, resolveScenario, type Scenario, type ScenarioAdjustment } from "./scenario";
-import { analyzeWorkload } from "./workload";
+import { analyzeWorkload, sizeScenario } from "./workload";
 
 /** Items the estimate leaves out, reported with every result. */
 export const UNMODELLED: Record<Lang, string[]> = {
@@ -41,6 +41,7 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
   const issues = collectIssues(input, est, cfg.weightFormats);
   const command = launchCommand(input, est.tp, est.pp);
   const wl = analyzeWorkload(cfg, input, s.workload, s.priceUsd ?? input.gpu.priceUsdPerHour);
+  const { objective, targetSessions, rows } = sizeScenario(cfg, input, s);
   const ov = est.memory.overhead;
   return {
     scenario: s,
@@ -106,6 +107,33 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
         cost: wl.cost.disaggregated,
       },
       priceUsdPerGpuHour: wl.priceUsdPerHour ?? null,
+    },
+    sizing: {
+      version: 1,
+      objective,
+      targetSessions: objective === "sessions" ? targetSessions : null,
+      rows: rows.map((r) => ({
+        gpuId: r.gpu.id,
+        note: r.note ?? null,
+        plan: r.gpuCount === null || r.gpus === null ? null : {
+          gpus: r.gpus,
+          replicas: r.replicas,
+          gpusPerInstance: r.gpuCount,
+          mode: r.mode,
+          tp: r.tp,
+          pp: r.pp,
+          weightFormat: r.weightFormat,
+          kvFormat: r.kvFormat,
+          kvCapacityPerInstance: r.kvCapacityPerInstance,
+          schedulerLimitPerInstance: r.schedulerLimitPerInstance,
+          concurrency: r.concurrency,
+          capacity: r.capacity,
+          ttftSeconds: r.ttftSeconds,
+          itlMs: r.itlMs,
+          cost: r.cost,
+          disaggregatedGpus: r.disaggregatedGpus,
+        },
+      })),
     },
     issues,
     unmodelled: UNMODELLED[lang],

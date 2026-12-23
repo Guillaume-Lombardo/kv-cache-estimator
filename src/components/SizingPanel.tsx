@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { contextLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
 import { GPU_GROUPS, gpuGroupOf, type GpuGroupId } from "@/lib/gpu-groups";
-import type { Workload } from "@/lib/scenario";
-import { sizeForDeployment, type SizingObjective, type SizingSort } from "@/lib/workload";
+import type { Scenario, Workload } from "@/lib/scenario";
+import { sizeScenario, type SizingObjective, type SizingSort } from "@/lib/workload";
 import { usePrefs } from "./Prefs";
 import { WorkloadPanel } from "./WorkloadPanel";
 
@@ -18,26 +18,23 @@ export interface SizingChoice {
   kf: string;
 }
 
-export function SizingPanel({ config, input, workload, priceUsd, onChange, onApply, objective, onObjectiveChange, target, onTargetChange, loadFirst = false }: {
+export function SizingPanel({ config, input, scenario, onChange, onApply, onObjectiveChange, onTargetChange, loadFirst = false }: {
   config: AppConfig;
   input: EstimateInput;
-  workload: Workload;
-  priceUsd?: number;
+  scenario: Scenario;
   onChange: (w: Workload, priceUsd: number | undefined) => void;
   onApply: (c: SizingChoice) => void;
-  objective: SizingObjective;
   onObjectiveChange: (o: SizingObjective) => void;
-  target: number;
   onTargetChange: (n: number) => void;
   loadFirst?: boolean;
 }) {
   const { lang, t, fmt } = usePrefs();
   const [group, setGroup] = useState<GpuGroupId | "all">("all");
   const [sort, setSort] = useState<SizingSort>("cost");
-  const rows = useMemo(() => sizeForDeployment(config,
-    { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, workload,
-    { objective, targetSessions: target, sort, baseGpuId: input.gpu.id, priceOverride: priceUsd }),
-  [config, input, workload, objective, target, sort, priceUsd]);
+  const { workload, priceUsd } = scenario;
+  const { objective, targetSessions: target, rows } = useMemo(
+    () => sizeScenario(config, input, scenario, sort), [config, input, scenario, sort],
+  );
 
   const analysis = objective === "load" && <WorkloadPanel config={config} input={input} workload={workload} priceUsd={priceUsd} onChange={onChange} hideFields={loadFirst} />;
   return (
@@ -81,7 +78,7 @@ export function SizingPanel({ config, input, workload, priceUsd, onChange, onApp
             return <tr key={r.gpu.id} className={r.gpuCount === null ? "row-disabled" : r.gpu.id === input.gpu.id ? "row-current" : ""} onClick={apply}>
               <td>{r.gpuCount === null ? r.gpu.name : <button className="link sizing-apply">{r.gpu.name}</button>}</td>
               <td className="num">{r.gpus ?? "—"}</td>
-              <td>{r.gpuCount === null ? "—" : <>{r.replicas} × {r.gpuCount} GPUs<br /><span className="muted">{r.mode === "dp-ep" ? "DP-attention + EP" : `TP ${r.tp} × PP ${r.gpuCount / r.tp}`}</span></>}</td>
+              <td>{r.gpuCount === null ? "—" : <>{r.replicas} × {r.gpuCount} GPUs<br /><span className="muted">{r.mode === "dp-ep" ? "DP-attention + EP" : `TP ${r.tp} × PP ${r.pp}`}</span></>}</td>
               <td className="num">{r.gpuCount === null ? "—" : `${fmt.int(Math.ceil(r.concurrency))} / ${fmt.int(r.capacity)}`}</td>
               <td className="num">{r.ttftSeconds === null ? "—" : fmt.duration(r.ttftSeconds)}</td>
               <td className="num">{r.itlMs === null ? "—" : `${fmt.num(r.itlMs)} ms`}</td>

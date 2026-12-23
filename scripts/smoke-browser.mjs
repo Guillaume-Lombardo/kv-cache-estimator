@@ -2,6 +2,8 @@
 // Usage: node scripts/smoke-browser.mjs ORIGIN [BASE_PATH]
 // The browser is, in order: KV_SMOKE_BROWSER_PATH, the Playwright-managed Chromium, then the
 // installed Google Chrome. Without one, the check is skipped unless KV_SMOKE_BROWSER=require.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const [origin, basePath = ""] = process.argv.slice(2);
@@ -67,6 +69,26 @@ try {
   await page.getByRole("button", { name: "Passer en français" }).click();
   await page.locator('section[aria-label="Résultats"]').waitFor({ timeout: 10_000 });
   if (!pathname().startsWith(basePath || "/")) problems.push(`URL left the base path: ${page.url()}`);
+
+  // The page, its downloaded report and the API must agree on repeated parameters and the active objective.
+  const query = "model=qwen3-32b&gpu=h100&n=2&ctx=4096&ctx=65536&tab=sizing&obj=sessions&ns=32";
+  await page.goto(`${origin}${basePath}/?${query}`, { waitUntil: "networkidle" });
+  assert.equal(new URL(page.url()).searchParams.get("ctx"), "65536");
+  const total = await page.locator(".sizing-table .row-current td").nth(1).innerText();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /Export JSON/ }).click(),
+  ]);
+  const exported = JSON.parse(await readFile(await download.path(), "utf8"));
+  const api = await page.request.get(`${origin}${basePath}/api/estimate?${query}&lang=fr`);
+  assert.equal(api.status(), 200);
+  const report = await api.json();
+  assert.equal(exported.scenario.ctx, 65536);
+  assert.equal(exported.sizing.objective, "sessions");
+  const plan = (r) => r.sizing.rows.find((row) => row.gpuId === "h100").plan;
+  assert.equal(total, "10");
+  assert.equal(plan(exported).gpus, Number(total));
+  assert.equal(plan(report).gpus, Number(total));
 } catch (error) {
   problems.push(String(error));
 } finally {
@@ -78,4 +100,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
-console.log(`Browser check passed for ${origin}${basePath}/ (CSS applied, JavaScript hydrated, FR/EN toggle).`);
+console.log(`Browser check passed for ${origin}${basePath}/ (CSS applied, JavaScript hydrated, FR/EN toggle, sizing export and API).`);

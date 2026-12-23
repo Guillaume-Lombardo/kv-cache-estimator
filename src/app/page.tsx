@@ -26,6 +26,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
   }
 
   const sp = await searchParams;
-  const initial: QueryParams = Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
+  // Last occurrence wins, as in the API and CLI.
+  const initial: QueryParams = Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, Array.isArray(v) ? v.at(-1) : v]));
   return <Estimator source={result.config} initial={initial} />;
 }

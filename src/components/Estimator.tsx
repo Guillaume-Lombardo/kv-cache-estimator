@@ -80,9 +80,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const [pinned, setPinned] = useState<Scenario[]>([]);
   const tab = s.tab ?? (s.start === "load" ? "sizing" : "detail");
   const setTab = (tab: TabId) => setS((prev) => ({ ...prev, tab }));
-  const objective = s.sizingObjective ?? "load";
   const setObjective = (sizingObjective: "load" | "sessions") => setS((prev) => ({ ...prev, sizingObjective }));
-  const target = s.targetSessions ?? 32;
   const setTarget = (targetSessions: number) => setS((prev) => ({ ...prev, targetSessions }));
   const [ready, setReady] = useState(false);
   const [sizingReset, setSizingReset] = useState(0);
@@ -747,9 +745,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
                 </>
               )}
               {tab === "perf" && <PerfPanel input={input} est={est} perf={config.performance} />}
-              {tab === "sizing" && <SizingPanel key={sizingReset} config={config} input={input} workload={s.workload} priceUsd={s.priceUsd}
+              {tab === "sizing" && <SizingPanel key={sizingReset} config={config} input={input} scenario={s}
                 onChange={(workload, priceUsd) => update({ workload, priceUsd })} onApply={applySizing}
-                objective={objective} onObjectiveChange={setObjective} target={target} onTargetChange={setTarget} loadFirst={loadFirst} />}
+                onObjectiveChange={setObjective} onTargetChange={setTarget} loadFirst={loadFirst} />}
               {tab === "compare" && (
                 <ComparePanel config={config} models={models} current={s} pinned={pinned} onPin={pin} onRemove={unpin} onLoad={loadScenario} />
               )}

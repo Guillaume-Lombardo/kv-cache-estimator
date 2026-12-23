@@ -48,6 +48,17 @@ Any blocking error marks the configuration invalid. The UI retains theoretical m
 
 For example, `pnpm run estimate eng=vllm model=qwen3-8b gpu=a100-80 n=1 ctx=1024 in=1023 out=1` gives 386 resident sessions and a scheduler limit of 256. Up to 256 sessions can decode at once. A target of 300 requires two one-GPU replicas with a combined active capacity of 512.
 
+### Deployment plans in JSON
+
+The JSON export, API and CLI add a `sizing` object independently of the visible tab. Version 1 has `version: 1`, `objective` (`sessions` or `load`), `targetSessions` (the effective `ns` for sessions, otherwise `null`) and `rows`. The inputs for load sizing are in `scenario.workload`. The separate top-level `workload` always analyzes the selected instance shape, even in sessions mode.
+
+Each row contains a catalogue `gpuId`, a localized `note` or `null`, and the best `plan` or `null` if unreachable. Rows use the [sizing table](#unified-sizing-and-entry-paths) defaults of all cards in cost order. Browser filters and sorting only affect the display. Each available plan describes the deployment as follows.
+
+- `gpus` = `replicas` × `gpusPerInstance`, with `mode`, `tp`, `pp`, `weightFormat` and `kvFormat` for one replica, including format fallbacks.
+- `concurrency` (required across replicas, unrounded for load) and `capacity` (replicas times the smaller of `kvCapacityPerInstance` and `schedulerLimitPerInstance`). KV capacity uses the full context for sessions and average resident length for load.
+- `ttftSeconds`, `itlMs` and `cost` for the deployment. Missing prices give `cost: null`. Otherwise cost contains `usdPerHour`, `usdPerMillionOutput` and `usdPerMillionTotal`. Sessions count only decoded tokens, so both token costs are equal.
+- `disaggregatedGpus` for a separate prefill/decode deployment of the same shape when available for load, otherwise `null`.
+
 ## Calculation model
 
 - Weights use parameter counts and effective bits, including quantization scales (for example INT4 g128 = 4.25 bits and NVFP4 = 4.5 bits). Embeddings, lm_head and designated unquantized parameters stay at 16 bits. `nativeBitsPerParam` handles specific native checkpoints, such as Kimi K2.5 INT4 g32 at 4.5 bits. `nativeNonExpertBitsPerParam` keeps the other quantized weights at their own precision when a native checkpoint quantizes only the experts further, such as DeepSeek V4 (FP4 experts, FP8 elsewhere); DP-attention replicates them at that precision.
