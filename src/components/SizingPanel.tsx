@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { contextLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
 import { GPU_GROUPS, gpuGroupOf, type GpuGroupId } from "@/lib/gpu-groups";
@@ -110,7 +111,20 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
           </tr></thead>
           <tbody>{visible.map((r) => {
             const apply = () => r.gpuCount !== null && onApply({ gpuId: r.gpu.id, gpuCount: r.gpuCount, mode: r.mode, tp: r.tp, wf: r.weightFormat, kf: r.kvFormat });
-            return <tr key={r.gpu.id} className={r.gpuCount === null ? "row-disabled" : r.gpu.id === input.gpu.id ? "row-current" : ""} onClick={apply}>
+            return <tr key={r.gpu.id} className={r.gpuCount === null ? "row-disabled" : r.gpu.id === input.gpu.id ? "row-current" : ""}
+              // Blurring a draft can reorder the rows between mousedown and mouseup.
+              // Wait for a real click, then commit before this keyed row handles it.
+              onMouseDown={(e) => {
+                if (e.button === 0 && document.activeElement instanceof HTMLInputElement) e.preventDefault();
+              }}
+              onClickCapture={(e) => {
+                const field = document.activeElement;
+                if (field instanceof HTMLInputElement) {
+                  if (r.gpuCount === null) e.stopPropagation();
+                  flushSync(() => field.blur());
+                }
+              }}
+              onClick={apply}>
               <td>{r.gpuCount === null ? r.gpu.name : <button type="button" className="link sizing-apply" aria-label={t(`Appliquer une instance · ${r.gpu.name}`, `Apply one instance · ${r.gpu.name}`)}>{r.gpu.name}</button>}</td>
               <td className="num">{r.gpus ?? "—"}</td>
               <td>{r.gpuCount === null ? "—" : <>{r.replicas} × {r.gpuCount} GPUs<br /><span className="muted">{r.mode === "dp-ep" ? "DP-attention + EP" : `TP ${r.tp} × PP ${r.pp}`}</span></>}</td>

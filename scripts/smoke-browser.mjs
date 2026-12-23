@@ -238,6 +238,57 @@ try {
     await waitForParam("start", null);
     await waitForParam("tab", "detail");
     await fits();
+    // Blur swaps rows 2 and 3. Use the original coordinates throughout the gesture.
+    const sizing = `${origin}${basePath}/?model=qwen3-32b&gpu=h100&n=2&ctx=32768&tab=sizing`;
+    await journey.goto(`${sizing}&obj=sessions&ns=32`, { waitUntil: "networkidle" });
+    await target.fill("");
+    await target.pressSequentially("300");
+    const rtx = journey.locator(".sizing-table tbody tr").nth(1);
+    assert.equal(await rtx.locator("button").innerText(), "RTX PRO 6000");
+    assert.match(await rtx.innerText(), /1 × 4 GPUs/);
+    await rtx.locator("button").scrollIntoViewIfNeeded();
+    const box = await rtx.locator("button").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (mobile) {
+      await journey.touchscreen.tap(x, y);
+    } else {
+      await journey.mouse.move(x, y);
+      await journey.mouse.down();
+      assert.equal(param("gpu"), "h100");
+      assert.equal(param("tab"), "sizing");
+      await journey.mouse.up();
+    }
+    await waitForParam("tab", "detail");
+    assert.equal(param("ns"), "300");
+    assert.equal(param("gpu"), "rtx-pro-6000");
+    assert.equal(param("n"), "8");
+    assert.equal(param("tp"), "8");
+
+    if (!mobile) {
+      // Dragging off the original row must not select either card.
+      await journey.goto(`${sizing}&obj=sessions&ns=32`, { waitUntil: "networkidle" });
+      await target.fill("300");
+      await rtx.locator("button").scrollIntoViewIfNeeded();
+      const row = await rtx.boundingBox();
+      await journey.mouse.move(row.x + 30, row.y + row.height / 2);
+      await journey.mouse.down();
+      await journey.mouse.move(row.x + 30, row.y + row.height * 1.5);
+      await journey.mouse.up();
+      assert.equal(param("tab"), "sizing");
+      assert.equal(param("gpu"), "h100");
+    }
+
+    // A real click must still be rejected if the draft makes the plan impossible.
+    await journey.goto(`${sizing}&obj=load`, { waitUntil: "networkidle" });
+    await field(/Prompt moyen/).fill("40000");
+    const available = journey.locator(".sizing-apply").first();
+    if (mobile) await available.tap();
+    else await available.click();
+    await waitForParam("in", "40000");
+    await journey.getByText(/Prompt et sortie dépassent/).waitFor();
+    assert.equal(param("tab"), "sizing");
+    assert.equal(param("gpu"), "h100");
+
     // Moving past an incompatible engine must not change formats before selection.
     await journey.goto(`${origin}${basePath}/?eng=vllm&gpu=b200&kv=fp8&w=int4&model=llama-3.3-70b&n=8`, { waitUntil: "networkidle" });
     const engines = journey.getByRole("radiogroup", { name: "Moteur", exact: true });
