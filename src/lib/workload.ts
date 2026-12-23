@@ -12,8 +12,8 @@ import { DEFAULT_TARGET_SESSIONS, type Scenario, type Workload } from "./scenari
  * First-order model, no queueing theory:
  * - KV memory: each resident request holds on average input + output / 2 tokens (paged KV);
  *   concurrency is capped by that capacity and by the engine's maxNumSeqs.
- * - Prefills share the instance's compute with decoding (chunked prefill): they use a fraction
- *   u = rate × prefill FLOPs / instance compute, which slows compute-bound steps by 1 / (1 - u).
+ * - Prefills share the instance's time with decoding (chunked prefill): they use a fraction
+ *   u = rate × amortized prefill service time, which slows compute-bound steps by 1 / (1 - u).
  * - TTFT = single-request prefill time / (1 - u); ITL = decoding step time at the resulting concurrency.
  * - Concurrency follows Little's law: rate × (TTFT + output tokens × ITL), solved by fixed point.
  * Replicas: identical instances behind a router (llm-d) share the rate evenly.
@@ -25,7 +25,7 @@ export interface InstanceLoad {
   concurrency: number;
   /** Concurrency allowed by KV memory and maxNumSeqs at the average request length. */
   capacity: number;
-  /** Fraction of the instance's compute taken by prefills. */
+  /** Fraction of the instance's time taken by prefills. */
   prefillUtil: number;
   ttftSeconds: number;
   itlMs: number;
@@ -46,16 +46,16 @@ export interface InstanceModel {
   prefillFlopsPerRequest: number;
   /** Prefill time of one prompt on an idle instance, in seconds. */
   singlePrefillSeconds: number;
+  prefillServiceSeconds: number;
   /** KV of one prompt across the instance (with replication), in bytes: transferred in P/D disaggregation. */
   promptKvBytes: number;
-  /** Prompts whose KV fits at once (prefill pool). */
+  /** Prompts admitted by KV memory and the prefill scheduler. */
   promptCapacity: number;
 }
 
 export type Infeasible = "invalid-config" | "request-exceeds-context" | "no-memory" | "ttft-unreachable" | "itl-unreachable";
 
 export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload): InstanceModel {
-  const n = input.gpuCount;
   const avgTokens = Math.max(1, Math.round(w.inputTokens + w.outputTokens / 2));
   const avgInput = { ...input, contextTokens: avgTokens };
   const est = estimate(avgInput);
@@ -63,8 +63,7 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   const promptInput = { ...input, contextTokens: w.inputTokens };
   const promptEst = estimate(promptInput);
   const prefillFlopsPerRequest = prefillFlops(input, w.inputTokens);
-  const prefillGpus = input.mode === "dp-ep" ? n : est.tp;
-  const singlePrefillSeconds = prefillFlopsPerRequest / ((perf.instanceFlopsPerSec / n) * prefillGpus);
+  const prompt = estimatePerf(promptInput, promptEst, cfg.performance);
   return {
     input,
     avgTokens,
@@ -72,15 +71,16 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
     capacity: est.activeSessions,
     perf,
     prefillFlopsPerRequest,
-    singlePrefillSeconds,
+    singlePrefillSeconds: prompt.prefillSeconds,
+    prefillServiceSeconds: prompt.prefillServiceSeconds,
     promptKvBytes: promptEst.kv.perRequestClusterBytes,
-    promptCapacity: promptEst.sessions,
+    promptCapacity: promptEst.activeSessions,
   };
 }
 
 /** Steady state of one instance at `rps`. withPrefill = false: decode-only instance of a P/D deployment. */
 export function instanceLoad(m: InstanceModel, w: Workload, rps: number, withPrefill = true): InstanceLoad {
-  const u = withPrefill ? (rps * m.prefillFlopsPerRequest) / m.perf.instanceFlopsPerSec : 0;
+  const u = withPrefill ? rps * m.prefillServiceSeconds : 0;
   const base = { requestsPerSec: rps, capacity: m.capacity, prefillUtil: u, outputTokPerSec: rps * w.outputTokens };
   if (u >= 1) {
     return { ...base, concurrency: Infinity, ttftSeconds: Infinity, itlMs: Infinity, over: { memory: true, prefill: true, ttft: true, itl: true }, ok: false };
@@ -188,7 +188,7 @@ function disaggregate(cfg: AppConfig, m: InstanceModel, w: Workload): Disaggrega
   // Each pool must sustain the full KV stream, outbound for prefill and inbound for decode.
   const networkOk = (replicas: number) => kvTrafficBytesPerSec <= replicas * networkBytesPerSec;
   const prefillOk = (rps: number) => {
-    const u = (rps * m.prefillFlopsPerRequest) / m.perf.instanceFlopsPerSec;
+    const u = rps * m.prefillServiceSeconds;
     if (u >= 1) return null;
     const ttft = m.singlePrefillSeconds / (1 - u) + kvTransferSeconds;
     // Prompts in flight hold their KV until it reaches the decode pool.

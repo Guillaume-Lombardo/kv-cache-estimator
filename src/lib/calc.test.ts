@@ -372,6 +372,76 @@ describe("free memory accounting", async () => {
 
 describe("performance", async () => {
   const cfg = await load();
+  it("uses the BF16 attention roofline even with NVFP4 weights at 128k", () => {
+    const i = input(cfg, { gpu: "b200", wf: "nvfp4", contextTokens: 131072 });
+    const p = estimatePerf(i, estimate(i), cfg.performance);
+    const bf = input(cfg, { gpu: "b200", contextTokens: 131072 });
+    const dense = estimatePerf(bf, estimate(bf), cfg.performance);
+    expect(p.prefill.attention).toBe(dense.prefill.attention);
+    expect(p.prefill.weights).toBeLessThan(dense.prefill.weights);
+    expect(p.prefillSeconds).toBeCloseTo(19.91245, 4);
+    expect(p.at(32, 0.999).seconds.attention).toBe(dense.at(32, 0.999).seconds.attention);
+    expect(p).toMatchObject({ attentionLabel: "BF16", weightLabel: "FP4", attentionGpus: 1 });
+  });
+
+  it("keeps a Kimi K2 request on one DP rank and shares the experts", () => {
+    const kimi = (gpuCount: number) => {
+      const i = input(cfg, { gpu: "b200", model: "kimi-k2-instruct", wf: "fp8", gpuCount, mode: "dp-ep", contextTokens: 131072 });
+      return estimatePerf(i, estimate(i), cfg.performance);
+    };
+    const eight = kimi(8), sixteen = kimi(16);
+    expect(eight.attentionGpus).toBe(1);
+    expect(eight.prefill.attention).toBe(sixteen.prefill.attention);
+    expect(eight.prefill.weights).toBe(sixteen.prefill.weights);
+    expect(eight.prefill.experts).toBeGreaterThan(sixteen.prefill.experts);
+    expect(eight.prefillServiceSeconds).toBeGreaterThan(eight.prefillSeconds / 8);
+    expect(eight.prefillServiceSeconds).toBeLessThan(eight.prefillSeconds);
+    expect(eight.single.seconds.attention).toBe(eight.at(8).seconds.attention);
+    expect(eight.at(9).seconds.attention).toBeCloseTo(2 * eight.single.seconds.attention, 9);
+    expect(eight.at(8, 0.999).seconds.attention).toBe(eight.at(1, 0.999).seconds.attention);
+    expect(eight.prefill.communication).toBeCloseTo(120 * (8e-6 * 8 + 131072 * 7168 * 2 * 7 / 900e9), 8);
+  });
+
+  it("charges GLM index owners once and caps every shared layer without shrinking KV", () => {
+    const i = input(cfg, { gpu: "b200", model: "glm-5.3", contextTokens: 131072, gpuCount: 8, mode: "dp-ep", wf: "fp8" });
+    const e = estimate(i);
+    const p = estimatePerf(i, e, cfg.performance);
+    const ctx = i.contextTokens;
+    const scores = 21 * 4096 * ctx ** 2;
+    const attention = 2 * 78 * 64 * (192 + 64 + 256) * 2048 * (ctx - 1024);
+    expect(prefillFlops(i)).toBe(2 * 40e9 * ctx + scores + attention);
+    expect(e.kv.perRequestBytes).toBe(ctx * (78 * 576 * 2 + 21 * 132));
+    const dense = { ...i, model: { ...i.model, layers: i.model.layers.map(g => ({ ...g, topK: undefined })) } };
+    expect(estimate(dense).sessions).toBe(e.sessions);
+    expect(estimatePerf(dense, estimate(dense), cfg.performance).single.seconds.attention).toBeGreaterThan(p.single.seconds.attention);
+    expect(p.assumptions.sparseTopK).toEqual([2048]);
+  });
+
+  it("charges latency plus per-rank ring volume within the actual scale-up domain", () => {
+    for (const [gpu, n, latency, bandwidth] of [
+      ["h100-nvl", 2, 8, 300], ["h100-nvl", 4, 30, 55], ["h100-nvl", 16, 40, 50], ["gb200", 16, 8, 900],
+    ] as const) {
+      const i = input(cfg, { gpu, gpuCount: n, contextTokens: 8192 });
+      const p = estimatePerf(i, estimate(i), cfg.performance);
+      const time = (batch: number) => 128 * (latency / 1e6 + 2 * (n - 1) / n * batch * 5120 * 2 / (bandwidth * 1e9));
+      expect(p.single.seconds.communication).toBeCloseTo(time(1), 10);
+      expect(p.at(16).seconds.communication).toBeCloseTo(time(16), 10);
+      expect(p.prefill.communication).toBeCloseTo(time(8192), 10);
+    }
+  });
+
+  it("separates mixed expert formats and adds the operation times at each concurrency", () => {
+    const i = input(cfg, { gpu: "b200", model: "deepseek-v4-flash", wf: "mxfp4", gpuCount: 4, contextTokens: 131072 });
+    const p = estimatePerf(i, estimate(i), cfg.performance);
+    expect(p).toMatchObject({ weightLabel: "FP8", computeLabel: "FP4", attentionLabel: "BF16" });
+    for (const b of [1, 2, 8, 32]) {
+      const point = p.at(b);
+      expect(point.stepMs).toBeCloseTo(Object.values(point.seconds).reduce((a, v) => a + v) * 1000, 9);
+      expect(point.tokPerSecTotal).toBeCloseTo(b * point.tokPerSecPerSession, 8);
+      expect(p.at(b + 1).stepMs).toBeGreaterThanOrEqual(point.stepMs);
+    }
+  });
+
   it.each([8191, 8192, 8193, 65536])("Scout prefill at %i tokens keeps the causal ramp in its 36 sliding layers", (ctx) => {
     const i = input(cfg, { model: "llama-4-scout" });
     const full = ctx ** 2 / 2;

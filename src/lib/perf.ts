@@ -1,35 +1,42 @@
-import { isMoE, slidingWindowSaves, storedTokens, weightSupport, type Estimate, type EstimateInput } from "./calc";
-import type { GpuSpec, LayerGroup, PerformanceSettings, WeightFormat } from "./config-schema";
+import { decoderLayers, isMoE, weightBytes, weightSupport, type Estimate, type EstimateInput } from "./calc";
+import type { GpuSpec, PerformanceSettings, WeightFormat } from "./config-schema";
 
-/**
- * First-order decoding throughput estimate:
- * step time = max(bytes read / bandwidth, FLOPs / compute throughput) + collective latency.
- * Bytes read include accessed weights (active experts for MoE) and the batch's KV cache.
- */
+/** Critical path in seconds. Operations run in series, with a separate roofline for each. */
+export interface OperationTimes {
+  attention: number;
+  weights: number;
+  experts: number;
+  communication: number;
+}
 
 export interface DecodePoint {
   batch: number;
-  /** Decoding step time = inter-token latency (ITL). */
   stepMs: number;
   tokPerSecPerSession: number;
   tokPerSecTotal: number;
-  bound: "memory" | "compute";
+  bound: "memory" | "compute" | "communication";
+  seconds: OperationTimes;
 }
 
 export interface PerfEstimate {
-  /** One active session. */
   single: DecodePoint;
-  /** Maximum concurrency allowed by KV memory and the scheduler. */
   full: DecodePoint | null;
-  /** Full-context prefill for one request, in seconds. */
+  /** Idle latency and amortized service demand with balanced, simultaneous prompts. */
   prefillSeconds: number;
+  prefillServiceSeconds: number;
+  prefill: OperationTimes;
   computeLabel: string;
-  /** Effective compute throughput of the whole instance (all GPUs), in FLOP/s. */
+  weightLabel: string;
+  attentionLabel: string;
+  attentionGpus: number;
+  assumptions: {
+    fallbackMlaDimensions: boolean;
+    unknownRouting: boolean;
+    uncappedIndex: boolean;
+    sparseTopK: number[];
+  };
+  /** Aggregate weight-format peak after MFU. Never used as an attention rate. */
   instanceFlopsPerSec: number;
-  /**
-   * Operating point for an arbitrary number of active sessions. prefillUtil is the fraction of the
-   * instance's compute taken by concurrent (chunked) prefills: it slows compute-bound steps by 1 / (1 - u).
-   */
   at: (batch: number, prefillUtil?: number) => DecodePoint;
 }
 
@@ -41,140 +48,185 @@ export function computeTflops(gpu: GpuSpec, wf: WeightFormat, emulated: boolean)
   return { tflops: t.bf16, label: gpu.id === "v100" ? "FP16" : "BF16" };
 }
 
-/** A window limits attention even when the engine retains expired KV pages. */
-function attendedTokens(g: LayerGroup, ctx: number, engine: EstimateInput["engine"]): number {
-  return g.kind === "sliding" && engine.features.slidingWindowAttention === true ? Math.min(ctx, g.window) : ctx;
+/** Integrate min(position, limit) over a causal prompt. */
+function pairs(ctx: number, limit = ctx) {
+  const visible = Math.min(ctx, limit);
+  return visible * (ctx - visible / 2);
 }
 
-/** Decoding FLOPs per token: 2 x active parameters plus attention over the visible context. */
-function decodeFlopsPerToken(input: EstimateInput): number {
-  const { model: m, contextTokens: ctx, engine } = input;
-  const active = (m.activeParamsB ?? m.paramsB) * 1e9;
-  let attn = 0;
+/** FLOPs across all heads. Index owners scan candidates even when the main attention is sparse. */
+function attentionFlops({ model: m, engine }: EstimateInput, ctx: number, prefill: boolean) {
+  let total = 0;
+  const visits = (limit = ctx) => prefill ? pairs(ctx, limit) : Math.min(ctx, limit);
   for (const g of m.layers) {
-    if (g.kind === "full" || g.kind === "sliding") {
-      attn += 2 * g.count * m.attentionHeads * (g.headDim + (g.headDimV ?? g.headDim)) * attendedTokens(g, ctx, engine);
+    if (g.kind === "linear") {
+      total += 4 * g.count * g.ssmElements * (prefill ? ctx : 1);
+      continue;
+    }
+    const scale = 2 * g.count * m.attentionHeads;
+    if (g.kind === "compressed") {
+      const ratio = g.compressRatio ?? g.sharedRatio;
+      const entries = ratio ? (prefill ? visits((g.topK ?? ctx) * ratio) / ratio : Math.min(Math.ceil(ctx / ratio), g.topK ?? ctx)) : 0;
+      total += scale * 2 * g.headDim * (visits(g.window) + entries);
+      if (ratio) total += 2 * g.count * (g.indexScoreDim ?? 0) * visits() / ratio;
     } else if (g.kind === "mla") {
-      // Absorbed MLA: scores and outputs in latent space.
-      attn += 2 * g.count * m.attentionHeads * (2 * g.kvLoraRank + g.ropeHeadDim) * ctx;
-    } else if (g.kind === "compressed") {
-      // Shared K = V entries: compressed entries plus the uncompressed window.
-      attn += 4 * g.count * m.attentionHeads * g.headDim * storedTokens(g, ctx, engine);
+      // Unabsorbed prefill, absorbed decode. Legacy catalogues omit the two expanded dimensions.
+      const dim = prefill ? (g.qkNopeHeadDim ?? 128) + (g.vHeadDim ?? 128) : 2 * g.kvLoraRank;
+      total += scale * (dim + g.ropeHeadDim) * visits(g.topK);
+      total += 2 * g.count * (g.indexScoreDim ?? 0) * visits();
     } else {
-      attn += 4 * g.count * g.ssmElements;
+      const limit = g.kind === "full" ? g.topK : engine.features.slidingWindowAttention === true ? g.window : ctx;
+      total += scale * (g.headDim + (g.headDimV ?? g.headDim)) * visits(limit);
+      if (g.kind === "full") total += 2 * g.count * (g.indexScoreDim ?? 0) * visits();
     }
   }
-  return 2 * active + attn;
+  return total;
 }
 
-/** Prefill FLOPs for a request of ctx tokens (causal attention). */
 export function prefillFlops(input: EstimateInput, ctx = input.contextTokens): number {
-  const { model: m, engine } = input;
-  const active = (m.activeParamsB ?? m.paramsB) * 1e9;
-  let attn = 0;
-  for (const g of m.layers) {
-    if (g.kind === "full" || g.kind === "sliding") {
-      const visible = attendedTokens(g, ctx, engine);
-      // Causal triangle until the window fills, then one full window per additional token.
-      const pairs = (visible * visible) / 2 + (ctx - visible) * visible;
-      attn += 2 * g.count * m.attentionHeads * (g.headDim + (g.headDimV ?? g.headDim)) * pairs;
-    } else if (g.kind === "mla") {
-      // Unabsorbed prefill: K (nope + rope) and V heads, approximately 256 + rope.
-      attn += 2 * g.count * m.attentionHeads * (256 + g.ropeHeadDim) * ((ctx * ctx) / 2);
+  return 2 * (input.model.activeParamsB ?? input.model.paramsB) * 1e9 * ctx + attentionFlops(input, ctx, true);
+}
+
+/** One TP rank across the whole pipeline. Cache sharing saves storage, not attention reads. */
+function kvTraffic({ model, engine, contextTokens: ctx, kvFormat }: EstimateInput, est: Estimate) {
+  const b = kvFormat.bytesPerElement;
+  let reads = 0, writes = 0;
+  model.layers.forEach((g, i) => {
+    const group = est.kv.groups[i];
+    const resident = group.bytes * group.replication / est.tp;
+    writes += resident;
+    let bytes = resident / g.count;
+    if (g.kind === "mla") {
+      bytes = (g.kvLoraRank + g.ropeHeadDim) * b * Math.min(ctx, g.topK ?? ctx) + ctx * (g.extraBytesPerToken ?? 0);
     } else if (g.kind === "compressed") {
-      attn += 4 * g.count * m.attentionHeads * g.headDim * ((ctx * storedTokens(g, ctx, engine)) / 2);
-    } else {
-      attn += 4 * g.count * g.ssmElements * ctx;
+      const ratio = g.compressRatio ?? g.sharedRatio;
+      const entries = ratio ? Math.ceil(ctx / ratio) : 0;
+      bytes = (Math.min(ctx, g.window) + Math.min(entries, g.topK ?? entries)) * g.headDim * b + entries * (g.extraBytesPerEntry ?? 0);
+    } else if (g.kind === "sliding" && engine.features.slidingWindowAttention === true) {
+      bytes = Math.ceil(g.kvHeads / est.tp) * (g.headDim + (g.headDimV ?? g.headDim)) * b * Math.min(ctx, g.window);
+    } else if (g.kind === "full" && (g.topK || g.kvShared)) {
+      const source = g.kvShared ? model.layers.find((s) => s.kind === "full" && s.fixedKv) : g;
+      const packed = source?.kind === "full" ? source.fixedKv : undefined;
+      const head = packed?.bytesPerHead ?? (g.headDim + (g.headDimV ?? g.headDim)) * b;
+      const index = (g.kvShared ? 0 : packed?.replicatedBytesPerToken) ?? (g.indexHeadDim ?? 0) * b + (g.extraBytesPerToken ?? 0);
+      bytes = Math.ceil(g.kvHeads / est.tp) * head * Math.min(ctx, g.topK ?? ctx) + ctx * index;
+    }
+    reads += bytes * g.count;
+  });
+  return { reads, writes };
+}
+
+/** Contiguous ranks. NVL72 can span nodes, while an NVL pair covers only part of one. */
+function link(gpu: GpuSpec, perf: PerformanceSettings, first: number, last: number) {
+  const within = (size: number) => Math.floor(first / size) === Math.floor(last / size);
+  const fabric = gpu.interconnect.nvlink && within(gpu.nvlinkDomain);
+  const kind = fabric ? "nvlink" : within(gpu.maxGpusPerNode) ? "pcie" : "network";
+  const bandwidth = kind === "network" ? perf.networkGBsPerGpu
+    : kind === "pcie" && gpu.interconnect.nvlink ? gpu.hostLinkGBs : gpu.interconnect.bandwidthGBs;
+  return { latency: perf.collectiveLatencyUs[kind] / 1e6, secondsPerByte: 1 / (bandwidth * 1e9) };
+}
+
+/** Precompute startup and per-token time for TP reductions, EP dispatch/combine and PP handoffs. */
+function communication(input: EstimateInput, { tp, pp }: Estimate, perf: PerformanceSettings) {
+  const { model: m, gpu, gpuCount: n, mode } = input;
+  let startup = 0, perToken = 0;
+  const add = (first: number, last: number, calls: number, vectors: number) => {
+    const l = link(gpu, perf, first, last);
+    startup += calls * l.latency;
+    perToken += calls * vectors * m.hiddenSize * 2 * l.secondsPerByte;
+  };
+  if (mode === "dp-ep" && n > 1) {
+    add(0, n - 1, 2 * (m.routing?.layers ?? decoderLayers(m)), (m.routing?.topK ?? 1) * (n - 1) / n);
+  } else {
+    for (let stage = 0; stage < pp; stage++) {
+      const start = stage * tp;
+      if (tp > 1) add(start, start + tp - 1, 2 * decoderLayers(m) / pp, 2 * (tp - 1) / tp);
+      if (stage > 0) add(start - tp, start, 1, 1);
     }
   }
-  return 2 * active * ctx + attn;
+  return (tokens: number, chunks = 1) => startup * chunks + tokens * perToken;
 }
 
-/** KV bytes read per request on the busiest decode rank. */
-function decodeKvBytes(input: EstimateInput, est: Estimate): number {
-  const { model, engine, contextTokens: ctx } = input;
-  if (slidingWindowSaves(engine) || !model.layers.some((g) => attendedTokens(g, ctx, engine) < ctx)) {
-    return est.kv.perRequestPerGpuBytes;
-  }
-
-  // With expired pages still resident, the heaviest PP stage for reads can differ
-  // from the one for storage. Rank layers by traffic using the same TP replication.
-  const groups = est.kv.groups.map(({ bytes, count, replication }, i) => {
-    const fraction = attendedTokens(model.layers[i], ctx, engine) / ctx;
-    return { count, perLayer: (bytes * replication * fraction) / (est.tp * count) };
-  });
-  groups.sort((a, b) => b.perLayer - a.perLayer);
-  let remaining = est.layersPerStage;
-  let bytes = 0;
-  for (const g of groups) {
-    const count = Math.min(remaining, g.count);
-    bytes += count * g.perLayer;
-    remaining -= count;
-  }
-  return bytes;
-}
-
-function collectiveLatencyUs(gpu: GpuSpec, groupSize: number, perf: PerformanceSettings): number {
-  if (groupSize <= 1) return 0;
-  if (gpu.interconnect.nvlink && groupSize <= gpu.nvlinkDomain) return perf.collectiveLatencyUs.nvlink;
-  if (groupSize <= gpu.maxGpusPerNode) return gpu.interconnect.nvlink ? perf.collectiveLatencyUs.nvlink : perf.collectiveLatencyUs.pcie;
-  return perf.collectiveLatencyUs.network;
-}
+const elapsed = (t: OperationTimes) => t.weights + t.experts + t.attention + t.communication;
 
 export function estimatePerf(input: EstimateInput, est: Estimate, perf: PerformanceSettings): PerfEstimate {
-  const { model: m, gpu, engine, gpuCount: n, weightFormat, mode } = input;
-  const sup = weightSupport(gpu, engine, weightFormat.id);
-  const { tflops, label } = computeTflops(gpu, input.memoryWeightFormat ?? weightFormat, sup.level === "limited");
-  const flopsPerSec = tflops * 1e12 * perf.computeEfficiency;
-  const bytesPerSec = gpu.bandwidthTBs * 1e12 * perf.memoryEfficiency;
-  const W = est.weights.totalBytes;
-  const moe = isMoE(m);
-  const a = moe ? (m.activeParamsB as number) / m.paramsB : 1;
-  /** Weights read for a batch of b sequences: accessed experts increase with batch size. */
-  const weightsRead = (bytes: number, b: number) => (moe ? bytes * Math.min(1, Math.max(a, 1 - Math.pow(1 - a, b))) : bytes);
-  const flopsTok = decodeFlopsPerToken(input);
-  const kvRead = decodeKvBytes(input, est);
-  const layers = m.layers.reduce((s, g) => s + g.count, 0);
-
+  const { model: m, gpu, engine, gpuCount: n, weightFormat, mode, contextTokens: ctx } = input;
+  const { tp, pp } = est;
+  const dp = mode === "dp-ep" ? n : 1;
+  const wf = input.memoryWeightFormat ?? weightFormat;
+  const limited = weightSupport(gpu, engine, weightFormat.id).level === "limited";
+  const expert = computeTflops(gpu, wf, limited);
+  const bits = wf.id === m.nativeWeightFormat && m.nativeNonExpertBitsPerParam;
+  const shared = bits ? computeTflops(gpu, { ...wf, compute: bits >= 16 ? "bf16" : "fp8" }, limited) : expert;
+  const attention = computeTflops(gpu, wf, true);
+  const rate = (op: typeof expert) => op.tflops * 1e12 * perf.computeEfficiency;
+  const bandwidth = gpu.bandwidthTBs * 1e12 * perf.memoryEfficiency;
+  const comm = communication(input, est, perf);
+  const kv = kvTraffic(input, est);
+  const active = m.activeParamsB ?? m.paramsB;
+  const routed = isMoE(m) ? Math.min(m.expertParamsB ?? m.paramsB, m.paramsB) : 0;
+  const residual = active - (m.paramsB - routed - (m.ngramParamsB ?? 0));
+  const fraction = m.routing ? m.routing.topK / m.routing.experts
+    : routed && residual > 0 ? Math.min(1, residual / routed) : active / m.paramsB;
+  const activeExperts = Math.min(active, routed * fraction);
+  const w = weightBytes(m, wf);
+  const expertBytes = Math.min(w.quantized, routed * 1e9) * w.bits / 8;
+  // Lookup tables stay resident, but a token only reads a few n-gram rows.
+  const tableBytes = (m.ngramParamsB ?? 0) * 1e9 * (m.ngramUnquantized ? 2 : w.bits / 8);
+  const sharedBytes = Math.max(0, w.bytes - expertBytes - tableBytes);
+  // Independent uniform routing. At least one selected expert lands on the busiest EP rank.
+  const accessed = (tokens: number) => {
+    const touched = 1 - (1 - fraction) ** tokens;
+    const floor = m.routing ? 1 / m.routing.experts : 0;
+    return expertBytes * Math.max(floor, touched / dp) / tp;
+  };
+  const expertTokens = (tokens: number) => m.routing
+    ? Math.ceil(tokens * m.routing.topK / dp) / m.routing.topK : tokens / dp;
+  const sharedFlops = 2 * (active - activeExperts) * 1e9 / tp;
+  const expertFlops = 2 * activeExperts * 1e9 / tp;
+  const attnStep = attentionFlops(input, ctx, false) / tp;
+  const attnPrompt = attentionFlops(input, ctx, true) / tp;
+  const chunks = Math.ceil(ctx / est.memory.overhead.batchedTokens);
+  const prompt = (parallel: number): OperationTimes => ({
+    weights: Math.max(ctx * sharedFlops / rate(shared), chunks * sharedBytes / tp / bandwidth),
+    experts: Math.max(expertTokens(ctx * parallel) * expertFlops / rate(expert), chunks * accessed(ctx * parallel / chunks) / bandwidth),
+    attention: Math.max(attnPrompt / rate(attention), kv.writes / bandwidth),
+    communication: comm(ctx, chunks),
+  });
+  const prefill = prompt(1);
   const point = (batch: number, prefillUtil = 0): DecodePoint => {
+    const micro = Math.ceil(batch / pp);
+    const local = Math.ceil(micro / dp);
     const slow = 1 / Math.max(1e-6, 1 - prefillUtil);
-    let stepS: number;
-    let memS: number;
-    let compS: number;
-    if (mode === "dp-ep") {
-      const perGpuSeqs = Math.ceil(batch / n);
-      const shared = est.weights.nonExpertBytes;
-      memS = (shared + weightsRead(W - shared, batch) / n + perGpuSeqs * kvRead) / bytesPerSec;
-      compS = (batch * flopsTok) / n / flopsPerSec;
-      stepS = Math.max(memS, compS * slow) + (2 * layers * collectiveLatencyUs(gpu, n, perf)) / 1e6;
-    } else {
-      const { tp, pp } = est;
-      const micro = Math.ceil(batch / pp);
-      memS = ((weightsRead(W, micro) / W) * est.weights.perGpuBytes + micro * kvRead) / bytesPerSec;
-      compS = (micro * flopsTok) / n / flopsPerSec;
-      const comm = (2 * (layers / pp) * collectiveLatencyUs(gpu, tp, perf) + (pp > 1 ? collectiveLatencyUs(gpu, n, perf) : 0)) / 1e6;
-      // Each decoding step traverses pp stages; each stage handles pp microbatches.
-      stepS = pp * (Math.max(memS, compS * slow) + comm);
-    }
+    let memory = 0, compute = 0;
+    const roof = (bytes: number, flops: number, op: typeof expert) => {
+      const mem = bytes / bandwidth, math = flops / rate(op) * slow;
+      if (mem >= math) memory += mem;
+      else compute += math;
+      return Math.max(mem, math);
+    };
+    const seconds = {
+      weights: roof(sharedBytes / tp, local * sharedFlops, shared),
+      experts: roof(accessed(micro), expertTokens(micro) * expertFlops, expert),
+      attention: roof(local * kv.reads, local * attnStep, attention),
+      communication: comm(local),
+    };
+    const step = elapsed(seconds);
     return {
-      batch,
-      stepMs: stepS * 1000,
-      tokPerSecPerSession: 1 / stepS,
-      tokPerSecTotal: batch / stepS,
-      bound: memS >= compS * slow ? "memory" : "compute",
+      batch, stepMs: step * 1000, tokPerSecPerSession: 1 / step, tokPerSecTotal: batch / step, seconds,
+      bound: seconds.communication > Math.max(memory, compute) ? "communication" : memory >= compute ? "memory" : "compute",
     };
   };
-
-  // One request's prefill runs on the GPUs of one stage (TP); PP stages run one after the other.
-  // DP-attention + EP: the experts, which dominate the FLOPs, are spread over every GPU.
-  const prefillGpus = mode === "dp-ep" ? n : est.tp;
-  const prefillSeconds = prefillFlops(input) / (prefillGpus * flopsPerSec);
   return {
-    single: point(1),
-    full: est.activeSessions >= 1 ? point(est.activeSessions) : null,
-    prefillSeconds,
-    computeLabel: label,
-    instanceFlopsPerSec: n * flopsPerSec,
-    at: point,
+    single: point(1), full: est.activeSessions >= 1 ? point(est.activeSessions) : null,
+    prefill, prefillSeconds: elapsed(prefill), prefillServiceSeconds: elapsed(dp > 1 ? prompt(dp) : prefill) / (dp * pp),
+    attentionLabel: attention.label, attentionGpus: tp, computeLabel: expert.label, weightLabel: shared.label,
+    assumptions: {
+      fallbackMlaDimensions: m.layers.some((g) => g.kind === "mla" && (g.qkNopeHeadDim === undefined || !g.vHeadDim)),
+      unknownRouting: isMoE(m) && !m.routing,
+      uncappedIndex: m.layers.some((g) => g.kind === "mla" && !!g.extraBytesPerToken && !g.topK),
+      sparseTopK: [...new Set(m.layers.flatMap((g) => "topK" in g && g.topK ? [g.topK] : []))],
+    },
+    instanceFlopsPerSec: n * rate(expert), at: point,
   };
 }

@@ -215,9 +215,18 @@ const gqaFields = {
   replicateExtra: z.boolean().optional(),
 };
 
+/** Attention traffic only. The entire cache is still resident. */
+const sparseFields = {
+  /** Selected tokens (compressed entries for CSA), including any mandatory local tokens. */
+  topK: z.number().int().positive().optional(),
+  /** Elements scored per candidate across index heads, amortized over any pooling. */
+  indexScoreDim: z.number().positive().optional(),
+};
+
 const layerGroupSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("full"),
+    ...sparseFields,
     ...gqaFields,
     /** One index key per token, replicated in TP and stored at the selected KV precision. */
     indexHeadDim: z.number().int().positive().optional(),
@@ -237,6 +246,9 @@ const layerGroupSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("mla"),
+    ...sparseFields,
+    qkNopeHeadDim: z.number().int().nonnegative().optional(),
+    vHeadDim: z.number().int().positive().optional(),
     count: z.number().int().positive(),
     kvLoraRank: z.number().int().positive(),
     ropeHeadDim: z.number().int().nonnegative(),
@@ -256,6 +268,9 @@ const layerGroupSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     /** Compressed attention (DeepSeek V4 CSA/HCA): one shared K=V vector per stored entry. */
     kind: z.literal("compressed"),
+    ...sparseFields,
+    /** Entries read from an earlier layer, without allocating storage here. */
+    sharedRatio: z.number().int().positive().optional(),
     count: z.number().int().positive(),
     headDim: z.number().int().positive(),
     /** Context tokens pooled into one stored entry. Omitted: the layer keeps only its window (or reads another layer's entries). */
@@ -297,6 +312,11 @@ export const modelSchema = z.strictObject({
   numLayers: z.number().int().positive().optional(),
   /** Routed expert parameters (MoE), in billions: only these are sharded in DP-attention + EP. */
   expertParamsB: z.number().nonnegative().optional(),
+  routing: z.strictObject({
+    experts: z.number().int().positive(),
+    topK: z.number().int().positive(),
+    layers: z.number().int().positive(),
+  }).refine((r) => r.topK <= r.experts).optional(),
   layers: z.array(layerGroupSchema).min(1),
   maxContext: z.number().int().positive(),
   /** Context reachable through RoPE extension (YaRN, etc.). */
@@ -350,9 +370,9 @@ export const configSchema = z
         memoryEfficiency: z.number().min(0.05).max(1).default(0.7),
         /** Fraction of tensor-core throughput reached (MFU). */
         computeEfficiency: z.number().min(0.05).max(1).default(0.45),
-        /** Latency of a decoding all-reduce / all-to-all, in microseconds. */
+        /** Latency of an all-reduce / all-to-all, in microseconds. */
         collectiveLatencyUs: z.strictObject({ nvlink: z.number().positive(), pcie: z.number().positive(), network: z.number().positive() }).default({ nvlink: 8, pcie: 30, network: 40 }),
-        /** Scale-out network bandwidth per GPU (one NIC per GPU), in GB/s: KV transfers between prefill and decode pools. */
+        /** Scale-out network bandwidth per GPU (one NIC per GPU), in GB/s: inter-node collectives and KV transfers between pools. */
         networkGBsPerGpu: z.number().positive().default(50),
       })
       .default({ memoryEfficiency: 0.7, computeEfficiency: 0.45, collectiveLatencyUs: { nvlink: 8, pcie: 30, network: 40 }, networkGBsPerGpu: 50 }),

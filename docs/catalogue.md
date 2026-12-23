@@ -44,6 +44,13 @@ Layer kinds are `full`, `sliding` (`window`), `mla` (`kvLoraRank`, `ropeHeadDim`
 
 `full` layers also accept sparse-attention indexes: `extraBytesPerToken` with `replicateExtra` (a fixed-size index key kept on every TP rank, Qwen QSA), `indexHeadDim` (one index key at the selected KV precision, kept on every TP rank, MiniMax MSA), `fixedKv` (`bytesPerHead`, `replicatedBytesPerToken`: kernel-defined storage independent of the KV format, Bienenelfe 1.1) and `kvShared` (K/V read from an earlier layer). `ngramParamsB` declares a quantizable n-gram lookup table (Qwen4) included in `paramsB` and held by a single pipeline stage.
 
+Optional performance fields come from the matching snapshots in `config/upstream`. They do not change cache or weight allocation.
+
+- `routing: { experts, topK, layers }` describes uniform routed experts and active fan-out per token. Variable per-block routing is left unspecified.
+- MLA groups accept `qkNopeHeadDim` and `vHeadDim`. The importer uses the hybrid MLA dimensions for ERNIE and the regular attention dimensions elsewhere.
+- `full`, `mla` and `compressed` accept `topK` and `indexScoreDim`. The latter is the number of elements scored per candidate, from index heads × dimension divided by pooling. It is omitted on layers reusing a selection. GLM-5.3 uses 2048 tokens on all 78 layers and scores keys on 21. GLM-5.3-Flash treats the budget as tokens and amortizes the key scan over four tokens. A partial Kimi DSA list only limits the indexed subset.
+- Budgets approximate visible tokens. QSA treats indexer_budget as tokens. MSA converts blocks to tokens. Mandatory local and initial selections are added where supplied, assuming no overlap. For CSA, topK counts compressed entries and `sharedRatio` describes entries read from another layer. HCA without a selection budget scans all compressed entries.
+
 GPU entries can set `family` and `variant` (picker grouping: the family is chosen first, then the variant), `segment` (`datacenter` or `pcie`), `vendor` (`nvidia` or `amd`), `interconnect.fabric` (the scale-up fabric name used in messages, `NVLink` by default) and `priceUsdPerHour`. `defaults.workload` sets the initial workload. All new fields are optional, so catalogues written for earlier versions still validate.
 
 Text shown in the interface (descriptions, notes, support notes, labels, GPU names) accepts either one string for both languages or one string per language:

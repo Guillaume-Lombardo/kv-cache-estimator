@@ -9,7 +9,8 @@ import { usePrefs } from "./Prefs";
 export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Estimate; perf: PerformanceSettings }) {
   const { t, fmt } = usePrefs();
   const p = useMemo(() => estimatePerf(input, est, perf), [input, est, perf]);
-  const boundLabel = (b: DecodePoint["bound"]) => (b === "memory" ? t("mémoire", "memory") : t("calcul", "compute"));
+  const boundLabel = (b: DecodePoint["bound"]) => b === "communication" ? t("communications", "communication")
+    : b === "memory" ? t("mémoire", "memory") : t("calcul", "compute");
   // Throughput/concurrency curve: powers of 4 up to the maximum session count.
   const batches = useMemo(() => {
     const out: number[] = [];
@@ -28,7 +29,7 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
           <strong>{fmt.rate(p.single.tokPerSecPerSession)}</strong>
           <span className="muted">
             {fmt.num(p.single.stepMs)} ms/token ·{" "}
-            {p.single.bound === "memory" ? t("limité par la mémoire", "memory-bound") : t("limité par le calcul", "compute-bound")}
+            {boundLabel(p.single.bound)}
           </span>
         </div>
         <div className="perf-card">
@@ -39,7 +40,7 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
           <span className="muted">
             {p.full
               ? `${fmt.rate(p.full.tokPerSecPerSession)} ${t("par session", "per session")} · ${
-                  p.full.bound === "memory" ? t("limité par le transfert mémoire", "memory-transfer-bound") : t("limité par le calcul", "compute-bound")
+                  boundLabel(p.full.bound)
                 }`
               : t("aucune session", "no session")}
           </span>
@@ -48,11 +49,22 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
           <span className="perf-label">{t(`Prefill de ${contextLabel(input.contextTokens)} tokens`, `Prefill of ${contextLabel(input.contextTokens)} tokens`)}</span>
           <strong>{fmt.duration(p.prefillSeconds)}</strong>
           <span className="muted">
-            {t(`1 requête, calcul ${p.computeLabel}`, `1 request, ${p.computeLabel} compute`)}
-            {est.pp > 1 ? t(` · ${est.tp} GPU${est.tp > 1 ? "s" : ""} (un étage PP)`, ` · ${est.tp} GPU${est.tp > 1 ? "s" : ""} (one PP stage)`) : ""}
+            {t(`1 requête · attention ${p.attentionLabel} sur ${p.attentionGpus} GPU · poids ${p.weightLabel}`,
+              `1 request · ${p.attentionLabel} attention on ${p.attentionGpus} GPU${p.attentionGpus > 1 ? "s" : ""} · ${p.weightLabel} weights`)}
+            {est.pp > 1 && t(" par étage PP", " per PP stage")}
+            {p.prefill.experts > 0 && ` · experts ${p.computeLabel}`}
           </span>
         </div>
       </div>
+      <p className="hint">
+        {t("Prefill seul", "Idle prefill")} · attention {fmt.duration(p.prefill.attention)}
+        {" · "}{t("poids et experts", "weights and experts")} {fmt.duration(p.prefill.weights + p.prefill.experts)}
+        {" · "}{t("communications", "communication")} {fmt.duration(p.prefill.communication)}
+        {p.assumptions.sparseTopK.length > 0 && ` · top-k ${p.assumptions.sparseTopK.map(fmt.int).join(" / ")}`}
+        {p.assumptions.fallbackMlaDimensions && t(" · Dimensions MLA absentes estimées à 128.", " · Missing MLA dimensions assumed to be 128.")}
+        {p.assumptions.uncappedIndex && t(" · Budget de sélection inconnu, attention dense.", " · Unknown selection budget, dense attention assumed.")}
+        {p.assumptions.unknownRouting && t(" · Routage des experts approximatif.", " · Approximate expert routing.")}
+      </p>
       {rows.length > 1 && (
         <div className="table-wrap">
           <p className="hint">
@@ -87,8 +99,8 @@ export function PerfPanel({ input, est, perf }: { input: EstimateInput; est: Est
       )}
       <p className="hint">
         {t(
-          `Ordre de grandeur, contexte plein pour chaque session : bande passante × ${perf.memoryEfficiency}, calcul × ${perf.computeEfficiency} (MFU), latence des collectives ${perf.collectiveLatencyUs.nvlink} µs (NVLink) / ${perf.collectiveLatencyUs.pcie} µs (PCIe). Pas de décodage spéculatif, ni de prefill concurrent. Attention parcimonieuse (DSA) non prise en compte dans le prefill. Paramètres réglables dans `,
-          `Order of magnitude, full context for every session: bandwidth × ${perf.memoryEfficiency}, compute × ${perf.computeEfficiency} (MFU), collective latency ${perf.collectiveLatencyUs.nvlink} µs (NVLink) / ${perf.collectiveLatencyUs.pcie} µs (PCIe). No speculative decoding or concurrent prefill. Sparse attention (DSA) not taken into account in prefill. Settings can be adjusted in `,
+          `Contexte plein, sans prefill concurrent. Bande passante mémoire × ${perf.memoryEfficiency}, calcul × ${perf.computeEfficiency}. Les communications incluent la latence et le transfert des activations. Réglages dans `,
+          `Full context, no concurrent prefill. Memory bandwidth × ${perf.memoryEfficiency}, compute × ${perf.computeEfficiency}. Communication includes latency and activation transfers. Settings in `,
         )}
         <code>performance</code>
         {t(" du YAML.", " in the YAML.")}

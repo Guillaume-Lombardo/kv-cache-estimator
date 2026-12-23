@@ -87,6 +87,8 @@ function fromMistralParams(p: Json): Json {
     moe_intermediate_size: moe?.expert_hidden_dim,
     first_k_dense_replace: moe?.first_k_dense_replace,
     index_head_dim: dsa?.head_dim,
+    index_topk: dsa?.topk,
+    index_n_heads: dsa?.n_heads,
     indexer_types: typeof dsa?.sharing === "string" ? dsa.sharing.split(",") : undefined,
     kv_source_layers: typeof kvSharing?.source_layers_str === "string" ? kvSharing.source_layers_str.split(",").map(Number) : undefined,
     quantization_config: p.quantization_config ?? (String(quantization?.qformat_weight).toLowerCase().startsWith("fp8") ? { quant_method: "fp8" } : undefined),
@@ -137,6 +139,7 @@ interface ParamEstimate {
   active: number;
   /** Routed experts (sharded through expert parallelism). */
   routed: number;
+  routing?: ModelInput["routing"];
   embeddings: number;
   /** LongCat over-encoding input tables. */
   overEncoding: number;
@@ -221,7 +224,9 @@ function estimateParams(t: Json, groups: LayerGroup[], tied: boolean, linearPara
   const overEncoding = (num(t.oe_vocab_size_ratio) ?? 0) * vocab * H;
   const total = embeddings + attention + dense + routed + sharedP + router + engram + overEncoding;
   const active = embeddings + attention + dense + routedActive + sharedP + router;
-  return { total, active, routed, embeddings, overEncoding };
+  const routing = !moeBlocks.length && moeLayers > 0 && topk > 0 && topk <= experts
+    ? { experts, topK: topk, layers: moeLayers } : undefined;
+  return { total, active, routed, embeddings, overEncoding, routing };
 }
 
 function isLongCat(t: Json): boolean {
@@ -315,6 +320,8 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     groups.push({
       ...gqa(pattern.filter((c) => c === "*").length, kvHeads, headDim),
       extraBytesPerToken: index + 4 * (index / 128), replicateExtra: true,
+      ...(num(t.index_topk) ? { topK: num(t.index_topk) } : {}),
+      ...(num(t.index_n_heads) ? { indexScoreDim: index * Number(t.index_n_heads) } : {}),
     });
   } else if (typeof t.hybrid_override_pattern === "string") {
     // Nemotron-H: M = Mamba-2, * = attention, E/- = MLP / MoE.
@@ -356,6 +363,12 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   }
 
   // --- Attention layers
+  const dsa = obj(t.dsa_config);
+  const indexTopK = num(t.index_topk) ?? num(dsa?.index_topk);
+  const indexHeads = num(t.index_n_heads) ?? num(dsa?.index_num_heads);
+  const indexDim = num(t.index_head_dim) ?? num(dsa?.index_head_dim);
+  const pool = t.index_kpool_compress === true ? num(t.index_kpool) || 1 : 1;
+  const scoreDim = indexHeads && indexDim ? indexHeads * indexDim / pool : undefined;
   if (typeof t.hybrid_override_pattern === "string") {
     // Already handled
   } else if (Array.isArray(t.compress_ratios)) {
@@ -380,10 +393,15 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
       }
       const owns = r > 0 && (!sources || sources.includes(i));
       const indexed = owns && idxBytes > 0 && (sources ? !indexSources || indexSources.includes(i) : r === 4);
-      const key = `${owns ? r : 0}/${indexed}`;
+      const sparse = r > 0 && (sources || r === 4) && indexTopK;
+      const scores = sparse && (!indexSources || indexSources.includes(i)) && scoreDim;
+      const key = `${owns ? r : 0}/${indexed}/${sparse ? r : 0}/${scores || 0}`;
       const g = buckets.get(key);
       if (g) g.count++;
-      else buckets.set(key, { kind: "compressed", count: 1, headDim, ...(owns ? { compressRatio: r } : {}), window: window ?? 128, ...(indexed ? { extraBytesPerEntry: idxBytes } : {}) });
+      else buckets.set(key, { kind: "compressed", count: 1, headDim, ...(owns ? { compressRatio: r } : {}), window: window ?? 128, ...(indexed ? { extraBytesPerEntry: idxBytes } : {}),
+        ...(sparse ? { topK: sparse, ...(!owns ? { sharedRatio: r } : {}) } : {}),
+        ...(scores ? { indexScoreDim: scores } : {}),
+      });
     });
     groups.push(...buckets.values());
     if (mlaCount && hybridRank) groups.push({
@@ -394,8 +412,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     const attnCount = Array.isArray(linCfg?.full_attn_layers) ? linCfg.full_attn_layers.length : (isLongCat(t) ? 2 * L : L - linearCount);
     const rope = t.mla_use_nope === true ? 0 : (num(t.qk_rope_head_dim) ?? 64);
     const rank = num(t.kv_lora_rank) as number;
-    const dsa = obj(t.dsa_config);
-    const idxDim = num(t.index_head_dim) ?? num(dsa?.index_head_dim);
+    const idxDim = indexDim;
     const types = Array.isArray(t.indexer_types) ? (t.indexer_types as string[]) : undefined;
     const sources = Array.isArray(t.kv_source_layers) ? (t.kv_source_layers as number[]) : undefined;
     let extra = idxDim ? (t.index_dtype === "bf16" ? 2 * idxDim : idxDim + 4) : 0; // Otherwise FP8 keys + FP32 scale
@@ -427,7 +444,14 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
   } else if (sparse?.use_sparse_attention && Array.isArray(sparse.sparse_attention_freq) && num(sparse.sparse_index_dim)) {
     // MiniMax MSA retains full GQA and one side key per token, even when only a few blocks are read.
     const indexed = sparse.sparse_attention_freq.slice(0, L).filter((v) => v === 1).length;
-    if (indexed) groups.push({ ...gqa(indexed, kvHeads, headDim, vDim), indexHeadDim: num(sparse.sparse_index_dim) });
+    const blocks = num(sparse.sparse_topk_blocks);
+    const size = num(sparse.sparse_block_size);
+    const nHeads = num(sparse.sparse_num_index_heads);
+    if (indexed) groups.push({
+      ...gqa(indexed, kvHeads, headDim, vDim), indexHeadDim: num(sparse.sparse_index_dim),
+      ...(blocks && size ? { topK: size * (blocks + (num(sparse.sparse_local_block) ?? 0) + (num(sparse.sparse_init_block) ?? 0)) } : {}),
+      ...(nHeads ? { indexScoreDim: nHeads * Number(sparse.sparse_index_dim) } : {}),
+    });
     if (L > indexed) groups.push(gqa(L - indexed, kvHeads, headDim, vDim));
   } else if (Array.isArray(t.block_configs)) {
     // NAS-pruned models (DeciLM / Nemotron Super).
@@ -460,8 +484,10 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
       throw new Error(t_("Disposition du cache de Bienenelfe non prise en charge.", "Unsupported Bienenelfe cache layout."));
     }
     if (slide) groups.push(swa(slide, kvHeads, headDim, window ?? 513));
-    if (owners) groups.push({ kind: "full", count: owners, kvHeads, headDim, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } });
-    if (indexed.length > owners) groups.push({ kind: "full", count: indexed.length - owners, kvHeads, headDim, kvShared: true });
+    const cap = indexTopK && !countType(/^full_attention$/)
+      ? { topK: indexTopK + (num(t.index_num_local_tokens) ?? 0) + (num(t.index_num_sink_tokens) ?? 0) } : {};
+    if (owners) groups.push({ kind: "full", count: owners, kvHeads, headDim, ...cap, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } });
+    if (indexed.length > owners) groups.push({ kind: "full", count: indexed.length - owners, kvHeads, headDim, ...cap, kvShared: true });
   } else if (countType(/sliding/) > 0) {
     // Gemma 3/4, gpt-oss: explicit layer_types.
     const slide = countType(/sliding/);
@@ -485,7 +511,13 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     const indexDim = num(t.indexer_head_dim);
     const compression = num(t.indexer_compress_ratio);
     if (indexDim && compression && t.indexer_kv_heads === 1) {
-      groups.push({ ...full, extraBytesPerToken: (2 * indexDim) / compression, replicateExtra: true });
+      const budget = num(t.indexer_budget);
+      const nHeads = num(t.indexer_n_heads);
+      groups.push({
+        ...full, extraBytesPerToken: (2 * indexDim) / compression, replicateExtra: true,
+        ...(budget ? { topK: budget } : {}),
+        ...(nHeads ? { indexScoreDim: nHeads * indexDim / compression } : {}),
+      });
     } else {
       groups.push(full);
     }
@@ -500,6 +532,20 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     }
   }
   if (!groups.length) throw new Error(t_("Aucune couche à cache détectée.", "No cache-bearing layer detected."));
+
+  // Shared index layers still attend to the selected tokens. Only owners compute scores.
+  for (const g of groups) {
+    if (g.kind !== "mla") continue;
+    const nope = num(t.hybrid_mla_qk_nope_head_dim) ?? num(t.qk_nope_head_dim);
+    const value = num(t.hybrid_mla_v_head_dim) ?? vDim;
+    if (nope !== undefined) g.qkNopeHeadDim = nope;
+    if (value) g.vHeadDim = value;
+    const partial = Array.isArray(dsa?.dsa_layers) || (Array.isArray(t.indexer_types) && t.indexer_types.includes("off"));
+    if (indexTopK && (!partial || g.extraBytesPerToken)) {
+      g.topK = indexTopK + (num(t.index_local_tokens) ?? 0) + (num(t.index_init_tokens) ?? 0);
+      if (g.extraBytesPerToken && scoreDim) g.indexScoreDim = scoreDim;
+    }
+  }
 
   // --- Parameters
   const est = estimateParams(t, groups, tied, linearParamsPerLayer);
@@ -627,6 +673,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
     attentionHeads: heads,
     ...(L > groups.reduce((a, g) => a + g.count, 0) ? { numLayers: L } : {}),
     ...(experts && est.routed > 0 ? { expertParamsB: round(ernieExperts ? ernieExperts / 1e9 : (est.routed / 1e9) * (packedExperts ? 1 : scale), 1) } : {}),
+    ...(est.routing ? { routing: est.routing } : {}),
     layers: groups,
     maxContext: maxPos,
     nativeWeightFormat: nativeFmt.format,
