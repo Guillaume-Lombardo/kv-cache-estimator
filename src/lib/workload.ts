@@ -178,7 +178,12 @@ function infeasibility(cfg: AppConfig, m: InstanceModel, w: Workload): Infeasibl
 
 function disaggregate(cfg: AppConfig, m: InstanceModel, w: Workload): DisaggregatedPlan | null {
   const n = m.input.gpuCount;
-  const kvTransferSeconds = m.promptKvBytes / (n * cfg.performance.networkGBsPerGpu * 1e9);
+  const rps = w.requestsPerSec;
+  const networkBytesPerSec = n * cfg.performance.networkGBsPerGpu * 1e9;
+  const kvTransferSeconds = m.promptKvBytes / networkBytesPerSec;
+  const kvTrafficBytesPerSec = rps * m.promptKvBytes;
+  // Each pool must sustain the full KV stream, outbound for prefill and inbound for decode.
+  const networkOk = (replicas: number) => kvTrafficBytesPerSec <= replicas * networkBytesPerSec;
   const prefillOk = (rps: number) => {
     const u = (rps * m.prefillFlopsPerRequest) / m.perf.instanceFlopsPerSec;
     if (u >= 1) return null;
@@ -187,9 +192,8 @@ function disaggregate(cfg: AppConfig, m: InstanceModel, w: Workload): Disaggrega
     if (rps * ttft > m.promptCapacity || ttft > w.ttftSeconds) return null;
     return { u, ttft };
   };
-  const rps = w.requestsPerSec;
-  const prefillReplicas = minReplicas((r) => prefillOk(rps / r) !== null);
-  const decodeReplicas = minReplicas((r) => instanceLoad(m, w, rps / r, false).ok);
+  const prefillReplicas = minReplicas((r) => networkOk(r) && prefillOk(rps / r) !== null);
+  const decodeReplicas = minReplicas((r) => networkOk(r) && instanceLoad(m, w, rps / r, false).ok);
   if (prefillReplicas === null || decodeReplicas === null) return null;
   const p = prefillOk(rps / prefillReplicas)!;
   return {
@@ -199,7 +203,7 @@ function disaggregate(cfg: AppConfig, m: InstanceModel, w: Workload): Disaggrega
     ttftSeconds: p.ttft,
     prefillUtil: p.u,
     kvTransferSeconds,
-    kvTrafficBytesPerSec: rps * m.promptKvBytes,
+    kvTrafficBytesPerSec,
     decode: instanceLoad(m, w, rps / decodeReplicas, false),
   };
 }
