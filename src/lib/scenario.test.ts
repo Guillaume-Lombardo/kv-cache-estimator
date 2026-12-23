@@ -205,7 +205,7 @@ describe("link normalization", async () => {
     expect(r.parallelism.gpuCount).toBe(2);
     expect(r.workload.aggregated?.gpus).toBe(2);
     expect(r.sizing).toMatchObject({ version: 1, objective: "sessions", targetSessions: target });
-    expect(r.sizing.rows).toHaveLength(cfg.gpus.length);
+    expect(r.sizing.rows.map((row) => row.gpuId).sort()).toEqual(cfg.gpus.filter((g) => g.vendor !== "apple").map((g) => g.id).sort());
     const row = r.sizing.rows.find((row) => row.gpuId === "h100")!;
     expect(row).not.toHaveProperty("gpu");
     const plan = row.plan!;

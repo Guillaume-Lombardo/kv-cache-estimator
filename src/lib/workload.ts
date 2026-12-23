@@ -1,4 +1,4 @@
-import { collectIssues, estimate, type EstimateInput, type ParallelMode } from "./calc";
+import { collectIssues, estimate, hardwareCompatible, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, GpuSpec } from "./config-schema";
 import { gpuGroupOf } from "./gpu-groups";
 import { comparePlans, deploymentNodes, recommend, type Strategy } from "./strategies";
@@ -12,7 +12,8 @@ import { DEFAULT_TARGET_SESSIONS, type Scenario, type Workload } from "./scenari
  * of `inputTokens` + `outputTokens` arriving at `requestsPerSec`, against TTFT and ITL targets.
  *
  * First-order model, no queueing theory:
- * - KV memory: each resident request holds on average input + output / 2 tokens (paged KV);
+ * - KV memory: each resident request holds on average input + output / 2 tokens (paged KV), or its full
+ *   context when the engine does not page the KV cache (llama.cpp slots, contiguous MLX caches);
  *   concurrency is capped by that capacity and by the engine's maxNumSeqs.
  * - Prefills share the instance's time with decoding (chunked prefill): they use a fraction
  *   u = rate × amortized prefill service time, which slows compute-bound steps by 1 / (1 - u).
@@ -61,14 +62,16 @@ export function instanceModel(cfg: AppConfig, input: EstimateInput, w: Workload)
   const avgInput = { ...input, contextTokens: avgTokens };
   const est = estimate(avgInput);
   const perf = estimatePerf(avgInput, est, cfg.performance);
+  // Without paging, a request occupies its full context slot whatever its actual length.
+  const resident = input.engine.features.kvPaging === false ? estimate(input) : est;
   const promptInput = { ...input, contextTokens: w.inputTokens };
   const promptEst = estimate(promptInput);
   const prompt = estimatePerf(promptInput, promptEst, cfg.performance);
   return {
     input,
     avgTokens,
-    kvCapacity: est.sessions,
-    capacity: est.activeSessions,
+    kvCapacity: resident.sessions,
+    capacity: resident.activeSessions,
     perf,
     singlePrefillSeconds: prompt.prefillSeconds,
     prefillServiceSeconds: prompt.prefillServiceSeconds,
@@ -219,7 +222,7 @@ export function analyzeWorkload(cfg: AppConfig, input: EstimateInput, w: Workloa
   if (!infeasible) {
     const replicas = minReplicas((r) => instanceLoad(m, w, w.requestsPerSec / r).ok);
     if (replicas !== null) aggregated = { replicas, gpus: replicas * input.gpuCount, load: instanceLoad(m, w, w.requestsPerSec / replicas) };
-    disaggregated = disaggregate(cfg, m, w);
+    if (input.engine.features.disaggregation !== false) disaggregated = disaggregate(cfg, m, w);
   }
   return {
     model: m,
@@ -293,11 +296,11 @@ interface SizingOptions {
   strategy?: Strategy;
 }
 
-/** One pass per card. Each layout uses its minimum feasible replica count. */
+/** One pass per card the engine runs on. Each layout uses its minimum feasible replica count. */
 function deploymentChoices(cfg: AppConfig, base: SizingBase, w: Workload, options: SizingOptions) {
   const t = tr(base.lang ?? "fr");
   const target = Math.max(1, Math.ceil(options.targetSessions ?? 1));
-  return cfg.gpus.map((gpu): Record<Strategy, DeploymentSizingRow> => {
+  return cfg.gpus.filter((gpu) => hardwareCompatible(base.engine, gpu)).map((gpu): Record<Strategy, DeploymentSizingRow> => {
     const { wfId, kfId, notes } = formatsFor(cfg, base, gpu);
     const override = gpu.id === options.baseGpuId ? options.priceOverride : undefined;
     const price = override ?? gpu.priceUsdPerHour;
@@ -399,6 +402,8 @@ export function sizeScenario(cfg: AppConfig, input: EstimateInput, scenario: Sce
   const targetSessions = scenario.targetSessions ?? DEFAULT_TARGET_SESSIONS;
   const { strategy = "cost", group = "all" } = scenario;
   const gpus = cfg.gpus.filter((gpu) => group === "all" || gpuGroupOf(gpu) === group);
+  // Left out rather than shown as unreachable: no count of these cards can run the engine.
+  const incompatible = gpus.filter((gpu) => !hardwareCompatible(input.engine, gpu));
   const choices = deploymentChoices({ ...cfg, gpus },
     { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, scenario.workload,
     { objective, targetSessions, sort, baseGpuId: input.gpu.id, priceOverride: scenario.priceUsd });
@@ -408,7 +413,7 @@ export function sizeScenario(cfg: AppConfig, input: EstimateInput, scenario: Sce
     simplicity: recommend(choices.map((c) => c.simplicity), "simplicity"),
     headroom: recommend(choices.map((c) => c.headroom), "headroom"),
   };
-  return { objective, targetSessions, strategy, group, rows, recommendations };
+  return { objective, targetSessions, strategy, group, rows, recommendations, incompatible };
 }
 
 /** Compatible workload-only entry point used by comparison and existing callers. */

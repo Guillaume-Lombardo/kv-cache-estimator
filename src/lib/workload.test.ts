@@ -202,10 +202,10 @@ describe("workload", async () => {
     expect(c.usdPerMillionOutput).toBeCloseTo((c.usdPerHour / (w.requestsPerSec * w.outputTokens * 3600)) * 1e6, 6);
   });
 
-  it("sizes every card for the workload, fewest GPUs or cheapest first", () => {
+  it("sizes every card the engine supports for the workload, fewest GPUs or cheapest first", () => {
     const input = inputFor({ model: "qwen3-8b", gpu: "h100" });
     const rows = sizeForWorkload(cfg, { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, w, "h100");
-    expect(rows).toHaveLength(cfg.gpus.length);
+    expect(rows.map((r) => r.gpu.id).sort()).toEqual(cfg.gpus.filter((g) => g.vendor !== "apple").map((g) => g.id).sort());
     const reachable = rows.filter((r) => r.gpus !== null);
     expect(reachable.length).toBeGreaterThan(0);
     for (const r of reachable) {

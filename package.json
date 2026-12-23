@@ -1,8 +1,8 @@
 {
   "name": "kv-cache-estimator",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
-  "description": "Memory, throughput and sizing estimator for open-weight LLMs on NVIDIA and AMD GPUs",
+  "description": "Memory, throughput and sizing estimator for open-weight LLMs on NVIDIA and AMD GPUs and Apple Silicon",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

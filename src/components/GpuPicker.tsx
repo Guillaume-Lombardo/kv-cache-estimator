@@ -1,6 +1,7 @@
 "use client";
 
-import type { GpuSpec } from "@/lib/config-schema";
+import { hardwareCompatible } from "@/lib/calc";
+import type { EngineSpec, GpuSpec } from "@/lib/config-schema";
 import { GPU_GROUPS, familyOf, gpuFamilies } from "@/lib/gpu-groups";
 import { ChipGroup, type ChipOption } from "./ChipGroup";
 import { usePrefs } from "./Prefs";
@@ -10,22 +11,28 @@ const memShort = (g: GpuSpec) => g.memoryLabel.split(" (")[0].split(" ").slice(0
 
 /**
  * Two-step GPU choice: a family among a few labelled groups (NVIDIA data center, AMD data center,
- * PCIe cards), then a variant (memory size, form factor, rack-scale domain) when the family has several.
+ * PCIe cards, Apple Silicon), then a variant (memory size, form factor, rack-scale domain) when the family has several.
+ * Cards the engine does not support stay selectable: choosing one switches the engine, as their label says.
  */
-export function GpuPicker({ gpus, value, onChange }: { gpus: GpuSpec[]; value: string; onChange: (id: string) => void }) {
+export function GpuPicker({ gpus, engine, value, onChange }: { gpus: GpuSpec[]; engine: EngineSpec; value: string; onChange: (id: string) => void }) {
   const { lang, t, fmt } = usePrefs();
   const families = gpuFamilies(gpus);
   const current = gpus.find((g) => g.id === value)!;
   const family = families.find((f) => f.variants.some((g) => g.id === value))!;
 
   const link = (g: GpuSpec) =>
-    !g.interconnect.nvlink ? (
+    g.unifiedMemory ? (
+      t("mémoire unifiée", "unified memory")
+    ) : !g.interconnect.nvlink ? (
       <span className="no-link">PCIe</span>
     ) : g.nvlinkDomain > 8 ? (
       `${g.interconnect.fabric} ×${g.nvlinkDomain}`
     ) : (
       `${g.interconnect.fabric}${g.nvlinkDomain < g.maxGpusPerNode ? ` ×${g.nvlinkDomain}` : ""}`
     );
+
+  const switchesEngine = (g: GpuSpec) => !hardwareCompatible(engine, g);
+  const engineHint = <span className="lim-lim"> · {t("autre moteur", "other engine")}</span>;
 
   const familyOption = (f: (typeof families)[number]): ChipOption => {
     const mems = [...new Set(f.variants.map(memShort))].sort((a, b) => parseFloat(a) - parseFloat(b));
@@ -36,9 +43,10 @@ export function GpuPicker({ gpus, value, onChange }: { gpus: GpuSpec[]; value: s
         <>
           {mems.length > 1 ? `${mems[0].split(" ")[0]}–${mems[mems.length - 1]}` : mems[0]}
           {f.variants.length > 1 && <span className="muted"> · {t(`${f.variants.length} variantes`, `${f.variants.length} variants`)}</span>}
+          {f.variants.every(switchesEngine) && engineHint}
         </>
       ),
-      title: f.variants.map((g) => `${g.name} · ${g.architecture} · ${g.memoryLabel} · ${fmt.num(g.bandwidthTBs)} ${t("To/s", "TB/s")}`).join("\n"),
+      title: f.variants.map((g) => `${g.name} · ${g.architecture} · ${g.memoryLabel} · ${fmt.num(g.bandwidthTBs)} ${t("To/s", "TB/s")}`).concat(f.variants.every(switchesEngine) ? t(`${engine.name} ne prend pas en charge ces cartes : le moteur changera.`, `${engine.name} does not support these cards: the engine will change.`) : []).join("\n"),
     };
   };
 
@@ -48,6 +56,7 @@ export function GpuPicker({ gpus, value, onChange }: { gpus: GpuSpec[]; value: s
     sub: (
       <>
         {fmt.num(g.bandwidthTBs)} {t("To/s", "TB/s")} · {link(g)}
+        {switchesEngine(g) && engineHint}
       </>
     ),
     title: `${g.name} · ${g.architecture} · ${g.memoryLabel} · ${g.interconnect.label}`,

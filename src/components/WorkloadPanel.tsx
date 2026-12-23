@@ -94,7 +94,9 @@ export function WorkloadPanel({
             </strong>
             <span className="muted">
               {mark(s.over.memory)}{" "}
-              {t(`nécessaires / capacité à ${fmt.int(a.model.avgTokens)} tokens moyens`, `needed / capacity at ${fmt.int(a.model.avgTokens)} average tokens`)}
+              {input.engine.features.kvPaging === false
+                ? t(`nécessaires / capacité à ${fmt.int(input.contextTokens)} tokens réservés`, `needed / capacity at ${fmt.int(input.contextTokens)} reserved tokens`)
+                : t(`nécessaires / capacité à ${fmt.int(a.model.avgTokens)} tokens moyens`, `needed / capacity at ${fmt.int(a.model.avgTokens)} average tokens`)}
             </span>
           </div>
           <div className="perf-card">
@@ -141,7 +143,7 @@ export function WorkloadPanel({
                 </td>
               </tr>
               <tr className={dis && agg && dis.gpus < agg.gpus ? "row-current" : ""}>
-                <td>{t("Désagrégé P/D (llm-d)", "Disaggregated P/D (llm-d)")}</td>
+                <td>{t("Désagrégé P/D", "Disaggregated P/D")}</td>
                 <td className="num">{dis ? fmt.int(dis.gpus) : "—"}</td>
                 <td className="num">{dis ? fmt.duration(dis.ttftSeconds) : "—"}</td>
                 <td className="num">{dis ? `${fmt.num(dis.decode.itlMs)} ms` : "—"}</td>
@@ -152,7 +154,9 @@ export function WorkloadPanel({
                         `${dis.prefillReplicas} prefill + ${dis.decodeReplicas} decode · KV transféré ${fmt.num(dis.kvTrafficBytesPerSec / 1e9)} Go/s (${fmt.duration(dis.kvTransferSeconds)} par prompt)`,
                         `${dis.prefillReplicas} prefill + ${dis.decodeReplicas} decode · KV transfer ${fmt.num(dis.kvTrafficBytesPerSec / 1e9)} GB/s (${fmt.duration(dis.kvTransferSeconds)} per prompt)`,
                       )
-                    : t("objectifs inatteignables", "targets unreachable")}
+                    : input.engine.features.disaggregation === false
+                      ? t(`non proposé par ${input.engine.name}`, `not offered by ${input.engine.name}`)
+                      : t("objectifs inatteignables", "targets unreachable")}
                 </td>
               </tr>
             </tbody>

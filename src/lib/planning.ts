@@ -1,7 +1,9 @@
 import {
   contextCandidates,
   collectIssues,
+  effectiveBits,
   estimate,
+  hardwareCompatible,
   isMoE,
   isValidTp,
   kvSupport,
@@ -16,7 +18,21 @@ import { estimatePerf } from "./perf";
 
 const usable = (l: string) => l !== "unsupported";
 
-/** Weight format: current selection when possible, then the model's native format, then the closest available format. */
+/** Card for an engine: the preferred one when the engine runs on it, then the default, then the first compatible card. */
+export function compatibleGpu(cfg: AppConfig, engine: EngineSpec, preferred?: GpuSpec): GpuSpec | undefined {
+  if (preferred && hardwareCompatible(engine, preferred)) return preferred;
+  const compatible = cfg.gpus.filter((g) => hardwareCompatible(engine, g));
+  return compatible.find((g) => g.id === cfg.defaults.gpu) ?? compatible[0];
+}
+
+/** Engine for a card, with the same order of preference. */
+export function compatibleEngine(cfg: AppConfig, gpu: GpuSpec, preferred?: EngineSpec): EngineSpec | undefined {
+  if (preferred && hardwareCompatible(preferred, gpu)) return preferred;
+  const compatible = cfg.engines.filter((e) => hardwareCompatible(e, gpu));
+  return compatible.find((e) => e.id === cfg.defaults.engine) ?? compatible[0];
+}
+
+/** Weight format: current selection when possible, then the model's native format, then the format closest to it in size. */
 export function pickWeightFormat(cfg: AppConfig, m: ModelSpec, g: GpuSpec, e: EngineSpec, current?: string): string {
   if (current && cfg.weightFormats.some((f) => f.id === current) && usable(weightSupport(g, e, current).level)) return current;
   const native = m.nativeWeightFormat;
@@ -24,7 +40,17 @@ export function pickWeightFormat(cfg: AppConfig, m: ModelSpec, g: GpuSpec, e: En
   if (native === "bf16" && usable(weightSupport(g, e, "fp16").level)) return "fp16";
   const official = m.officialWeightFormats.find((f) => weightSupport(g, e, f).level === "native");
   if (official) return official;
-  return cfg.weightFormats.find((f) => weightSupport(g, e, f.id).level === "native")?.id ?? cfg.weightFormats[0].id;
+  // Closest native-level format in size (an MXFP4 model goes to a 4-bit GGUF or MLX file, not to BF16); catalogue order breaks ties.
+  const nativeFormat = cfg.weightFormats.find((f) => f.id === native);
+  const target = nativeFormat ? effectiveBits(m, nativeFormat) : 16;
+  const distance = (bits: number) => Math.abs(Math.log(bits / target));
+  let best: { id: string; distance: number } | undefined;
+  for (const f of cfg.weightFormats) {
+    if (weightSupport(g, e, f.id).level !== "native") continue;
+    const d = distance(effectiveBits(m, f));
+    if (!best || d < best.distance) best = { id: f.id, distance: d };
+  }
+  return best?.id ?? cfg.weightFormats[0].id;
 }
 
 export function pickKvFormat(cfg: AppConfig, g: GpuSpec, e: EngineSpec, current?: string): string {
@@ -184,7 +210,7 @@ export function sizeForTarget(
   const rows: SizingRow[] = [];
   const maxCtx = base.model.maxContextExtended ?? base.model.maxContext;
   const t = tr(base.lang ?? "fr");
-  for (const gpu of cfg.gpus) {
+  for (const gpu of cfg.gpus.filter((g) => hardwareCompatible(base.engine, g))) {
     const { wfId, kfId, notes } = formatsFor(cfg, base, gpu);
 
     let found: SizingRow | null = null;

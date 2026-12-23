@@ -77,14 +77,14 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
   const issues = collectIssues(input, est, cfg.weightFormats);
   const command = launchCommand(input, est.tp, est.pp);
   const wl = analyzeWorkload(cfg, input, s.workload, s.priceUsd ?? input.gpu.priceUsdPerHour);
-  const { objective, targetSessions, strategy, group, recommendations, rows } = sizeScenario(cfg, input, s);
+  const { objective, targetSessions, strategy, group, recommendations, rows, incompatible } = sizeScenario(cfg, input, s);
   const ov = est.memory.overhead;
   return {
     scenario: s,
     adjustments,
     confidence: estimateConfidence(cfg, s, input, est, perf, issues),
     model: { id: input.model.id, name: input.model.name, source: input.model.source, revision: input.model.revision },
-    gpu: { id: input.gpu.id, name: input.gpu.name, memoryGiB: gib(est.memory.gpuBytes) },
+    gpu: { id: input.gpu.id, name: input.gpu.name, memoryGiB: gib(est.memory.gpuBytes), unifiedMemory: input.gpu.unifiedMemory ?? null },
     engine: input.engine.name,
     parallelism: { mode: s.mode, tp: est.tp, pp: est.pp, gpuCount: s.gpuCount },
     results: {
@@ -168,6 +168,7 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
         headroom: recommendations.headroom && reportRow(recommendations.headroom),
       },
       rows: rows.map(reportRow),
+      incompatibleGpus: incompatible.map((g) => g.id),
     },
     issues,
     unmodelled: UNMODELLED[lang],

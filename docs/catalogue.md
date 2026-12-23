@@ -54,7 +54,24 @@ Optional performance fields come from the matching snapshots in `config/upstream
 - `full`, `mla` and `compressed` accept `topK` and `indexScoreDim`. The latter is the number of elements scored per candidate, from index heads × dimension divided by pooling. It is omitted on layers reusing a selection. GLM-5.3 uses 2048 tokens on all 78 layers and scores keys on 21. GLM-5.3-Flash treats the budget as tokens and amortizes the key scan over four tokens. A partial Kimi DSA list only limits the indexed subset.
 - Budgets approximate visible tokens. QSA treats indexer_budget as tokens. MSA converts blocks to tokens. Mandatory local and initial selections are added where supplied, assuming no overlap. For CSA, topK counts compressed entries and `sharedRatio` describes entries read from another layer. HCA without a selection budget scans all compressed entries.
 
-GPU entries can set `family` and `variant` (picker grouping: the family is chosen first, then the variant), `segment` (`datacenter` or `pcie`), `vendor` (`nvidia` or `amd`), `interconnect.fabric` (the scale-up fabric name used in messages, `NVLink` by default) and `priceUsdPerHour`. Supply a positive indicative USD price per GPU-hour or omit the field if unknown. An optional `priceNote` (string or localized `{ fr, en }`) can record the source, date or limitations. The planner displays it only when that catalogue price applies. The bundled snapshot uses indicative on-demand rates from October 2026, including estimates and low-confidence entries flagged in the file. Prices are static and exclude host, network, storage and other charges. Verify them with your provider. `defaults.workload` sets the initial workload. All new fields are optional, so catalogues written for earlier versions still validate.
+GPU entries can set `family` and `variant` (picker grouping: the family is chosen first, then the variant), `segment` (`datacenter` or `pcie`), `vendor` (`nvidia`, `amd` or `apple`), `unifiedMemory` (see below), `interconnect.fabric` (the scale-up fabric name used in messages, `NVLink` by default) and `priceUsdPerHour`. Supply a positive indicative USD price per GPU-hour or omit the field if unknown. An optional `priceNote` (string or localized `{ fr, en }`) can record the source, date or limitations. The planner displays it only when that catalogue price applies. The bundled snapshot uses indicative on-demand rates from October 2026, including estimates and low-confidence entries flagged in the file. Prices are static and exclude host, network, storage and other charges. Verify them with your provider. `defaults.workload` sets the initial workload. All new fields are optional, so catalogues written for earlier versions still validate.
+
+A card whose memory is shared with the CPU sets `unifiedMemory: { totalGiB, systemReserveGiB }`. Its `memoryGiB` is then the default GPU limit, at most `totalGiB − systemReserveGiB`.
+
+Engine entries describe their hardware and its restrictions:
+
+| Field | Meaning |
+|---|---|
+| `vendors` | Vendors the engine runs on, `[nvidia, amd]` when omitted. Other cards are incompatible |
+| `gpus` | Support level of the engine on a given card, for example `unsupported` for TensorRT-LLM on V100 |
+| `vendorFormats`, `gpuFormats` | Format support for one vendor or one card. They can only lower the engine's general support |
+| `features.disaggregation` | `false` skips prefill/decode disaggregation in sizing. Default `true` |
+| `slidingWindowExcludedKvFormats` | KV formats refused for models with sliding-window layers |
+| `memory.reserveFromFree` | The reserve is a share of the memory left after weights and overhead. Requires `overheadInBudget: true` |
+| `memory.scoreMatrixKvFormats` | KV formats whose attention stores its score matrix in the activations |
+| `runtime.byKvFormat` | Scheduler defaults imposed by a KV format, ahead of the memory tiers |
+
+All of these are optional. See the [engine profiles](calculation.md#engine-profiles) for how they are used.
 
 Text shown in the interface (descriptions, notes, support notes, labels, GPU names) accepts either one string for both languages or one string per language:
 

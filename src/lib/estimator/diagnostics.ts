@@ -2,7 +2,7 @@ import type { LayerGroup, WeightFormat } from "../config-schema";
 import { tr, type Translate } from "../i18n";
 import { contextLabel, windowLabel } from "./context";
 import { decoderLayers, isMoE } from "./model";
-import { kvSupport, slidingWindowSaves, supportLevelLabel, weightSupport } from "./support";
+import { hardwareSupport, kvSupport, slidingWindowSaves, supportLevelLabel, weightSupport } from "./support";
 import { GIB, type Estimate, type EstimateInput, type Issue, type Severity } from "./types";
 import { effectiveBits, weightBytes } from "./weights";
 
@@ -90,17 +90,47 @@ function checkCapacity({ input, est, t, gibText, out }: DiagnosticContext): void
     });
 }
 
-function checkEngine({ input, t, out }: DiagnosticContext): void {
+/** Apple Silicon: the memory entered must stay within what macOS lets the GPU wire. */
+function checkUnifiedMemory({ input, t, out }: DiagnosticContext): void {
+  const { gpu, memoryGiBOverride: memory } = input;
+  const unified = gpu.unifiedMemory;
+  if (!unified || memory === undefined || memory <= gpu.memoryGiB) return;
+  const max = unified.totalGiB - unified.systemReserveGiB;
+  if (memory > max)
+    out.push({
+      code: "unified-memory-exceeded",
+      severity: "error",
+      title: t(`Mémoire GPU impossible sur ${gpu.name}`, `GPU memory impossible on ${gpu.name}`),
+      detail: t(
+        `${memory} Gio demandés pour ${unified.totalGiB} Gio partagés avec le CPU. Le calcul garde au moins ${unified.systemReserveGiB} Gio pour macOS et les applications : ${max} Gio au plus.`,
+        `${memory} GiB requested out of ${unified.totalGiB} GiB shared with the CPU. The calculation keeps at least ${unified.systemReserveGiB} GiB for macOS and applications: ${max} GiB at most.`,
+      ),
+    });
+  else
+    out.push({
+      code: "unified-memory-limit-raised",
+      severity: "warning",
+      title: t("Au-delà de la limite GPU par défaut de macOS", "Beyond the default macOS GPU limit"),
+      detail: t(
+        `Environ ${gpu.memoryGiB} Gio par défaut. Pour ${memory} Gio : sudo sysctl iogpu.wired_limit_mb=${Math.ceil(memory * 1024)} (perdu au redémarrage), au détriment du système et des applications.`,
+        `About ${gpu.memoryGiB} GiB by default. For ${memory} GiB: sudo sysctl iogpu.wired_limit_mb=${Math.ceil(memory * 1024)} (lost at reboot), at the expense of the system and applications.`,
+      ),
+    });
+}
+
+function checkEngine(context: DiagnosticContext): void {
+  const { input, t, out } = context;
   const { engine, gpu, model: m } = input;
   const lang = input.lang ?? "fr";
-  const eg = engine.gpus[gpu.id];
-  if (eg && eg.level !== "native")
+  const eg = hardwareSupport(engine, gpu, lang);
+  if (eg.level !== "native")
     out.push({
       code: "engine-gpu-support",
       severity: eg.level === "unsupported" ? "error" : "warning",
       title: t(`${engine.name} sur ${gpu.name} : ${supportLevelLabel(eg.level, lang)}`, `${engine.name} on ${gpu.name}: ${supportLevelLabel(eg.level, lang)}`),
       detail: eg.note,
     });
+  checkUnifiedMemory(context);
   if (engine.modelFamilies && !engine.modelFamilies.includes(m.family))
     out.push({
       code: "model-family-not-advertised",
@@ -120,8 +150,8 @@ function checkEngine({ input, t, out }: DiagnosticContext): void {
       severity: "info",
       title: t(`KV non paginé dans ${engine.name}`, `KV not paged in ${engine.name}`),
       detail: t(
-        "Chaque requête réserve son contexte maximal : c'est déjà l'hypothèse du calcul (pire cas).",
-        "Each request reserves its maximum context: the calculation already assumes this (worst case).",
+        "Le calcul compte le contexte complet pour chaque requête, y compris dans l'analyse de charge.",
+        "The calculation counts the full context for each request, including in the load analysis.",
       ),
     });
   else if (fe.kvPaging === "unverified")
@@ -239,6 +269,16 @@ function checkContext({ input, est, t, gibText, out }: DiagnosticContext): void 
     const cnt = sliding.reduce((a, g) => a + g.count, 0);
     const win = Math.max(...sliding.map((g) => g.window));
     const f = engine.features;
+    if (engine.slidingWindowExcludedKvFormats.includes(input.kvFormat.id))
+      out.push({
+        code: "sliding-window-kv-format",
+        severity: "error",
+        title: t(`KV ${input.kvFormat.label} refusé avec une fenêtre glissante`, `${input.kvFormat.label} KV refused with a sliding window`),
+        detail: t(
+          `${engine.name} ne quantifie pas le cache des ${cnt} couches à fenêtre glissante de ${m.name}. Choisissez un KV 16 bits.`,
+          `${engine.name} does not quantize the cache of the ${cnt} sliding-window layers of ${m.name}. Choose a 16-bit KV.`,
+        ),
+      });
     if (f.slidingWindowAttention === false)
       out.push({
         code: "sliding-window-unsupported",

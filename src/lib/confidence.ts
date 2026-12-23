@@ -1,5 +1,5 @@
 import comparisons from "../../benchmarks/vllm.json";
-import { engineSupport, estimate, GIB, kvSupport, weightSupport, type Estimate, type EstimateInput, type Issue } from "./calc";
+import { engineFormatSupport, estimate, GIB, kvSupport, weightSupport, type Estimate, type EstimateInput, type Issue } from "./calc";
 import type { AppConfig } from "./config-schema";
 import { tr } from "./i18n";
 import { estimatePerf, type PerfEstimate } from "./perf";
@@ -72,7 +72,7 @@ export function estimateConfidence(cfg: AppConfig, s: Scenario, input: EstimateI
     },
     assumptions: {
       weightFile: weightFormat.id, residentWeights: loaded.id, kvFormat: kvFormat.id,
-      engineFileSupport: engineSupport(engine.weightFormats, s.wf, engine.vendorFormats[gpu.vendor]?.weightFormats).level,
+      engineFileSupport: engineFormatSupport(gpu, engine, "weightFormats", s.wf).level,
       weightCompute: perf.weightLabel, expertCompute: perf.prefill.experts > 0 ? perf.computeLabel : null,
       gpuResidentSupport: gpu.weightFormats[loaded.id]?.level ?? "unsupported",
       weightSupport: weightSupport(gpu, engine, s.wf, input.lang).level,

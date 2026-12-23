@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { contextLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
+import { contextLabel, vendorLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
 import { GPU_GROUPS } from "@/lib/gpu-groups";
-import { DEFAULT_TARGET_SESSIONS, type Scenario } from "@/lib/scenario";
+import { DEFAULT_TARGET_SESSIONS, sizingGroup, type Scenario } from "@/lib/scenario";
 import { sizeScenario, sortSizingRows, type SizingObjective, type SizingSort } from "@/lib/workload";
 import { usePrefs } from "./Prefs";
 import { PlanStrategies } from "./PlanStrategies";
@@ -70,13 +70,15 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
   const { lang, t, fmt } = usePrefs();
   const [sort, setSort] = useState<SizingSort>("cost");
   const { workload, priceUsd } = scenario;
-  const { objective, group, strategy, recommendations, rows: plans } = useMemo(
+  const { objective, group, strategy, recommendations, rows: plans, incompatible } = useMemo(
     () => sizeScenario(config, input, scenario), [config, input, scenario],
   );
 
   const rows = sort === "cost" ? plans : sortSizingRows(plans, sort);
   const analysis = objective === "load" && <WorkloadPanel config={config} input={input} workload={workload} priceUsd={priceUsd} />;
   const tooLong = objective === "load" && workload.inputTokens + workload.outputTokens > input.contextTokens;
+  // Cards of a covered vendor that the engine still refuses (V100 with TensorRT-LLM).
+  const excluded = incompatible.filter((g) => input.engine.vendors.includes(g.vendor)).map((g) => g.name).join(", ");
   return (
     <div className="unified-sizing">
       {!loadFirst && <SizingFields input={input} scenario={scenario} onUpdate={onUpdate} />}
@@ -84,7 +86,10 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
       <h3>{t("Cartes pour cet objectif", "Cards for this objective")}</h3>
       <div className="filter-row">
         {(["all", ...GPU_GROUPS.map((g) => g.id)] as const).map((id) => (
-          <button key={id} type="button" aria-pressed={group === id} className={`btn${group === id ? " primary" : ""}`} onClick={() => onUpdate({ group: id })}>
+          <button key={id} type="button" aria-pressed={group === id} className={`btn${group === id ? " primary" : ""}`}
+            disabled={sizingGroup(config, input.engine, id) !== id}
+            title={sizingGroup(config, input.engine, id) !== id ? t(`Aucune carte prise en charge par ${input.engine.name}`, `No card supported by ${input.engine.name}`) : undefined}
+            onClick={() => onUpdate({ group: id })}>
             {id === "all" ? t("Toutes", "All") : GPU_GROUPS.find((g) => g.id === id)![lang]}
           </button>
         ))}
@@ -92,6 +97,10 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
           <option value="cost">{t("Coût", "Cost")}</option><option value="gpus">GPUs</option>
         </select></label>
       </div>
+      {incompatible.length > 0 && <p className="hint">{t(
+        `${incompatible.length} carte${incompatible.length > 1 ? "s" : ""} non prise${incompatible.length > 1 ? "s" : ""} en charge par ${input.engine.name} (matériel couvert : ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` sauf ${excluded}`}).`,
+        `${incompatible.length} card${incompatible.length > 1 ? "s" : ""} not supported by ${input.engine.name} (hardware covered: ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` except ${excluded}`}).`,
+      )}</p>}
       <PlanStrategies strategy={strategy} recommendations={recommendations} objective={objective} onChange={(strategy) => onUpdate({ strategy })} />
       {!recommendations.simplicity && <p role="status" className="error-box">
         {!rows.length ? t("Aucune carte dans ce groupe. Choisissez Toutes.", "No cards in this group. Select All.")

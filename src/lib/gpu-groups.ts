@@ -5,7 +5,8 @@ import type { Lang } from "./i18n";
 export const GPU_GROUPS = [
   { id: "nvidia-dc", fr: "GPU data center NVIDIA", en: "NVIDIA data center GPUs", match: (g: GpuSpec) => g.segment === "datacenter" && g.vendor === "nvidia" },
   { id: "amd-dc", fr: "GPU data center AMD", en: "AMD data center GPUs", match: (g: GpuSpec) => g.segment === "datacenter" && g.vendor === "amd" },
-  { id: "pcie", fr: "GPU PCIe : inférence et stations", en: "PCIe GPUs: inference and workstations", match: (g: GpuSpec) => g.segment === "pcie" },
+  { id: "pcie", fr: "GPU PCIe : inférence et stations", en: "PCIe GPUs: inference and workstations", match: (g: GpuSpec) => g.segment === "pcie" && g.vendor !== "apple" },
+  { id: "apple", fr: "Apple Silicon : mémoire unifiée", en: "Apple Silicon: unified memory", match: (g: GpuSpec) => g.vendor === "apple" },
 ] as const;
 export type GpuGroupId = (typeof GPU_GROUPS)[number]["id"];
 
