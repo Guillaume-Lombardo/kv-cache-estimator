@@ -53,6 +53,18 @@ export const engineSchema = z.strictObject({
   vendors: z.array(z.enum(VENDORS)).min(1).default(["nvidia", "amd"]),
   /** Per-GPU restrictions among those vendors (omitted means unrestricted). */
   gpus: z.record(z.string(), supportSchema).default({}),
+  /** Model series that run only on some of those cards. */
+  modelGpus: z
+    .array(
+      z.strictObject({
+        /** Series matched in the model id, name or source repository: `kimi-k3` covers K3, K3.1 and their imports, not K2. */
+        models: z.array(z.string()).min(1),
+        /** Start of the `architecture` of the cards that run them, e.g. `Blackwell` for `Blackwell + Grace`. */
+        architectures: z.array(z.string()).min(1),
+        note: text.optional(),
+      }),
+    )
+    .default([]),
   notes: z.array(text).default([]),
   /** How the engine sizes its KV pool. */
   memory: z

@@ -122,7 +122,7 @@ function checkEngine(context: DiagnosticContext): void {
   const { input, t, out } = context;
   const { engine, gpu, model: m } = input;
   const lang = input.lang ?? "fr";
-  const eg = hardwareSupport(engine, gpu, lang);
+  const eg = hardwareSupport(engine, gpu, lang, m);
   if (eg.level !== "native")
     out.push({
       code: "engine-gpu-support",

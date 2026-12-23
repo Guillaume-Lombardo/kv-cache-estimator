@@ -1,4 +1,4 @@
-import { MAX_CONTEXT, MIN_CONTEXT, GIB, estimate, hardwareCompatible, isMoE, memoryFormatFor, runtimeDefaults, type EstimateInput, type ParallelMode } from "./calc";
+import { MAX_CONTEXT, MIN_CONTEXT, GIB, collectIssues, estimate, hardwareCompatible, isMoE, memoryFormatFor, runtimeDefaults, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, EngineSpec, GpuSpec, ModelSpec } from "./config-schema";
 import { tr, type Lang } from "./i18n";
 import { GPU_GROUPS, gpuGroupOf, type GpuGroupId } from "./gpu-groups";
@@ -270,12 +270,20 @@ export function resolveScenario(cfg: AppConfig, models: ModelSpec[], s: Scenario
   };
 }
 
+/** Blocking errors about capacity alone: the engine accepts the options, the estimate says memory is short or unknown. */
+const CAPACITY_ERRORS = new Set(["weights-do-not-fit", "no-room-for-one-request", "reserve-below-overhead", "dp-attention-expert-params-unknown"]);
+
+/** Whether the engine, card, model, formats or layout cannot work together. Weight formats only feed informational issues. */
+const incompatible = (input: EstimateInput) =>
+  collectIssues(input, estimate(input), []).some((i) => i.severity === "error" && !CAPACITY_ERRORS.has(i.code));
+
 /**
- * Indicative launch command for engines that declare their CLI options.
+ * Indicative launch command for engines that declare their CLI options; null when the configuration is incompatible.
  * The catalogue repository covers only the native format. For another format, the checkpoint
  * must be supplied; the command states this rather than claiming to reproduce the scenario.
  */
 export function launchCommand(input: EstimateInput, tp: number, pp: number): { text: string; matchesScenario: boolean } | null {
+  if (incompatible(input)) return null;
   const { engine, model, gpuCount, mode, kvFormat, reservePct, contextTokens, weightFormat } = input;
   const t = tr(input.lang ?? "fr");
   const f = engine.flags;
@@ -312,7 +320,7 @@ export function launchCommand(input: EstimateInput, tp: number, pp: number): { t
   if (f.memoryUtilization) parts.push(`${f.memoryUtilization} ${(1 - reservePct / 100).toFixed(2)}`);
   const maxModelLen = f.maxModelLen ?? (legacy ? "--max-model-len" : undefined);
   if (maxModelLen) parts.push(`${maxModelLen} ${contextTokens}`);
-  if (trt) parts.push(`${f.maxNumBatchedTokens} ${input.maxBatchedTokens ?? engine.runtime.maxNumBatchedTokens}`, "--config trtllm.yaml");
+  if (trt) parts.push(`${f.maxNumBatchedTokens} ${input.maxBatchedTokens ?? engine.runtime.maxNumBatchedTokens}`, `--config "$config_dir/trtllm.yaml"`);
   else if (input.maxBatchedTokens && f.maxNumBatchedTokens) parts.push(`${f.maxNumBatchedTokens} ${input.maxBatchedTokens}`);
   const ssmFlag = f.mambaSsmCacheDtype ?? (legacy ? "--mamba-ssm-cache-dtype" : undefined);
   if (model.ssmStateBytes === 4 && ssmFlag) parts.push(`${ssmFlag} float32`);
@@ -328,7 +336,11 @@ export function launchCommand(input: EstimateInput, tp: number, pp: number): { t
 const checkpointPlaceholder = ({ weightFormat, model, lang }: EstimateInput) =>
   tr(lang ?? "fr")(`<checkpoint-${weightFormat.id}-de-${model.id}>`, `<checkpoint-${weightFormat.id}-of-${model.id}>`);
 
-/** YAML file passed to trtllm-serve --config, written by the command itself. */
+/**
+ * YAML file passed to trtllm-serve --config, written by the command itself in a new directory: an existing
+ * trtllm.yaml is never overwritten, and the server does not start if a step fails. The directory stays under
+ * the current one, which the nodes of a multi-node launch usually share.
+ */
 function trtConfig(input: EstimateInput): string {
   const { mode, gpuCount, gpu } = input;
   const t = tr(input.lang ?? "fr");
@@ -342,7 +354,7 @@ function trtConfig(input: EstimateInput): string {
   const multiNode = gpuCount > gpu.maxGpusPerNode
     ? t("# Plusieurs nœuds : lancez la commande par srun / mpirun avec trtllm-llmapi-launch.\n", "# Several nodes: start the command through srun / mpirun with trtllm-llmapi-launch.\n")
     : "";
-  return `${multiNode}cat > trtllm.yaml <<'EOF'\n${yaml.join("\n")}\nEOF\n`;
+  return `${multiNode}config_dir=$(mktemp -d ./trtllm.XXXXXX) &&\ncat > "$config_dir/trtllm.yaml" <<'EOF' &&\n${yaml.join("\n")}\nEOF\n`;
 }
 
 /** mlx_lm.server: MLX checkpoint, or the original 16-bit one. There is no context-length option. */
@@ -395,9 +407,13 @@ function ollamaCommand(input: EstimateInput): ReturnType<typeof launchCommand> {
       ),
       `${env.join(" ")} ollama serve`,
       t("# Dans un autre terminal :", "# In another terminal:"),
-      `printf 'FROM ./model.gguf\\nPARAMETER num_batch ${batch}\\n' > Modelfile`,
-      `ollama create ${model.id} -f Modelfile`,
-      `ollama run ${model.id} ""`,
+      // New file next to the GGUF: FROM is relative to the Modelfile, and an existing Modelfile is never overwritten.
+      [
+        "modelfile=$(mktemp ./Modelfile.XXXXXX)",
+        `printf 'FROM ./model.gguf\\nPARAMETER num_batch ${batch}\\n' > "$modelfile"`,
+        `ollama create ${model.id} -f "$modelfile"`,
+        `ollama run ${model.id} ""`,
+      ].join(" &&\n"),
       t("# Ollama peut placer des couches sur le CPU sans échouer : vérifiez « 100% GPU ».", "# Ollama may place layers on the CPU without failing: check for \"100% GPU\"."),
       "ollama ps",
     ].join("\n"),

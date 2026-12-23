@@ -378,7 +378,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     },
   ];
   const tpOptions: ChipOption[] = divisors(s.gpuCount).map((d) => {
-    const valid = isValidTp(model, d);
+    const offered = d === 1 || engine.features.tensorParallel !== false;
+    const valid = offered && isValidTp(model, d);
     const crosses = d > maxTp(gpu);
     return {
       id: String(d),
@@ -386,7 +387,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
       sub: `PP ${s.gpuCount / d}`,
       level: valid ? undefined : "unsupported",
       warn: valid && (crosses || (d > 1 && !gpu.interconnect.nvlink)),
-      title: !valid
+      title: !offered
+        ? t(`Tensor parallel non supporté par ${engine.name}.`, `Tensor parallel not supported by ${engine.name}.`)
+        : !valid
         ? t(`${model.attentionHeads} têtes d'attention / têtes KV non divisibles par ${d}`, `${model.attentionHeads} attention heads / KV heads not divisible by ${d}`)
         : crosses
           ? gpu.interconnect.nvlink

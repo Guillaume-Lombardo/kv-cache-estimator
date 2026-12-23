@@ -86,10 +86,13 @@ export const configSchema = z
       if (u && g.memoryGiB > u.totalGiB - u.systemReserveGiB)
         ctx.addIssue({ code: "custom", path: ["gpus", i, "memoryGiB"], message: "memoryGiB dépasse la mémoire unifiée moins la réserve système" });
     });
-    cfg.engines.forEach((e, i) => {
-      for (const [k, v] of Object.entries(e.weightFormats))
+    const checkMemoryFormats = (map: Record<string, { memoryFormat?: string }>, path: (string | number)[]) => {
+      for (const [k, v] of Object.entries(map))
         if (v.memoryFormat && !wf.has(v.memoryFormat))
-          ctx.addIssue({ code: "custom", path: ["engines", i, "weightFormats", k, "memoryFormat"], message: `format inconnu : ${v.memoryFormat}` });
+          ctx.addIssue({ code: "custom", path: [...path, k, "memoryFormat"], message: `format inconnu : ${v.memoryFormat}` });
+    };
+    cfg.engines.forEach((e, i) => {
+      checkMemoryFormats(e.weightFormats, ["engines", i, "weightFormats"]);
       for (const k of Object.keys(e.featureNotes))
         if (!(k in e.features)) ctx.addIssue({ code: "custom", path: ["engines", i, "featureNotes", k], message: `capacité inconnue : ${k}` });
       checkFormats(e.weightFormats, wf, ["engines", i, "weightFormats"], "format de poids");
@@ -99,6 +102,7 @@ export const configSchema = z
       for (const key of ["vendorFormats", "gpuFormats"] as const)
         for (const [v, m] of Object.entries(e[key])) {
           checkFormats(m.weightFormats, wf, ["engines", i, key, v, "weightFormats"], "format de poids");
+          checkMemoryFormats(m.weightFormats, ["engines", i, key, v, "weightFormats"]);
           checkFormats(m.kvCacheFormats, kf, ["engines", i, key, v, "kvCacheFormats"], "format KV");
         }
       checkFormats(e.runtime.byKvFormat, kf, ["engines", i, "runtime", "byKvFormat"], "format KV");

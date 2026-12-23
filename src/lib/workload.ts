@@ -296,11 +296,11 @@ interface SizingOptions {
   strategy?: Strategy;
 }
 
-/** One pass per card the engine runs on. Each layout uses its minimum feasible replica count. */
+/** One pass per card the engine runs this model on. Each layout uses its minimum feasible replica count. */
 function deploymentChoices(cfg: AppConfig, base: SizingBase, w: Workload, options: SizingOptions) {
   const t = tr(base.lang ?? "fr");
   const target = Math.max(1, Math.ceil(options.targetSessions ?? 1));
-  return cfg.gpus.filter((gpu) => hardwareCompatible(base.engine, gpu)).map((gpu): Record<Strategy, DeploymentSizingRow> => {
+  return cfg.gpus.filter((gpu) => hardwareCompatible(base.engine, gpu, base.model)).map((gpu): Record<Strategy, DeploymentSizingRow> => {
     const { wfId, kfId, notes } = formatsFor(cfg, base, gpu);
     const override = gpu.id === options.baseGpuId ? options.priceOverride : undefined;
     const price = override ?? gpu.priceUsdPerHour;
@@ -403,7 +403,7 @@ export function sizeScenario(cfg: AppConfig, input: EstimateInput, scenario: Sce
   const { strategy = "cost", group = "all" } = scenario;
   const gpus = cfg.gpus.filter((gpu) => group === "all" || gpuGroupOf(gpu) === group);
   // Left out rather than shown as unreachable: no count of these cards can run the engine.
-  const incompatible = gpus.filter((gpu) => !hardwareCompatible(input.engine, gpu));
+  const incompatible = gpus.filter((gpu) => !hardwareCompatible(input.engine, gpu, input.model));
   const choices = deploymentChoices({ ...cfg, gpus },
     { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, scenario.workload,
     { objective, targetSessions, sort, baseGpuId: input.gpu.id, priceOverride: scenario.priceUsd });

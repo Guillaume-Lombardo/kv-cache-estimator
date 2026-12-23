@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GET } from "../app/api/estimate/route";
@@ -184,6 +187,49 @@ describe("TensorRT-LLM", () => {
   });
 });
 
+describe("TensorRT-LLM models restricted to Blackwell", () => {
+  const trt = engine("tensorrt-llm");
+  const blackwell = cfg.gpus.filter((g) => g.architecture.startsWith("Blackwell")).map((g) => g.id);
+  const restricted = ["deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4.1-flash", "kimi-k3", "kimi-k3.1-pro"];
+  const model = (id: string) => cfg.models.find((m) => m.id === id)!;
+  const cards = (m: (typeof cfg.models)[number]) => cfg.gpus.filter((g) => hardwareCompatible(trt, g, m)).map((g) => g.id);
+
+  it("covers every variant and import, and no other model", () => {
+    expect(blackwell).toEqual(expect.arrayContaining(["b200", "b300", "rtx-pro-6000"]));
+    const all = cards(model("qwen3-8b"));
+    for (const m of cfg.models) expect(cards(m), m.id).toEqual(restricted.includes(m.id) ? blackwell : all);
+    const imported = { ...model("deepseek-v4-flash"), id: "custom", name: "Custom", source: "org/DeepSeek-V4-Flash-NVFP4" };
+    expect(cards(imported)).toEqual(blackwell);
+    expect(cards({ ...imported, source: "org/DeepSeek-V40" })).toEqual(all);
+    for (const id of ["vllm", "sglang"]) expect(hardwareCompatible(engine(id), gpu("h200"), model("kimi-k3"))).toBe(true);
+  });
+
+  it.each(restricted)("blocks %s on H200, without a command", (id) => {
+    const r = report({ eng: "tensorrt-llm", model: id, gpu: "h200", n: "8", ctx: "8192" });
+    expect(r.results.valid).toBe(false);
+    expect(r.issues).toContainEqual(expect.objectContaining({ code: "engine-gpu-support", severity: "error", detail: expect.stringContaining("Blackwell") }));
+    expect(r.command).toBeNull();
+  });
+
+  it.each(["sessions", "load"])("sizes %s on Blackwell only", (obj) => {
+    const r = report({ eng: "tensorrt-llm", model: "deepseek-v4-flash", gpu: "h200", n: "2", ctx: "8192", obj, ns: "1", rps: "0.05", ttft: "30", itl: "500" });
+    expect(r.results.valid).toBe(false);
+    expect(r.sizing.rows.map((x) => x.gpuId).sort()).toEqual([...blackwell].sort());
+    expect(r.sizing.rows.some((x) => x.plan)).toBe(true);
+    expect(r.sizing.incompatibleGpus).toEqual(expect.arrayContaining(["a100-80", "h100", "h200"]));
+    for (const pick of Object.values(r.sizing.recommendations)) expect(blackwell).toContain(pick!.gpuId);
+    const input = resolve({ eng: "tensorrt-llm", model: "deepseek-v4-flash", gpu: "h200", ctx: "8192" });
+    const rows = sizeForTarget(cfg, { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, 1);
+    expect(rows.map((x) => x.gpu.id).sort()).toEqual([...blackwell].sort());
+  });
+
+  it("keeps a valid estimate and a command on B200", () => {
+    const r = report({ eng: "tensorrt-llm", model: "deepseek-v4-flash", gpu: "b200", n: "2", ctx: "8192" });
+    expect(r.results.valid).toBe(true);
+    expect(r.command).toContain("trtllm-serve");
+  });
+});
+
 describe("launch commands", () => {
   const command = (q: QueryParams, lang: Lang = "en") => {
     const input = resolve(q, lang);
@@ -196,7 +242,7 @@ describe("launch commands", () => {
     expect(text).toContain("enable_chunked_prefill: true");
     expect(text).toContain(`host_cache_size: ${10 * GIB}`);
     expect(text).toMatch(/trtllm-serve .*Qwen\/Qwen3-32B/);
-    for (const flag of ["--tp_size 2", "--max_seq_len 32768", "--free_gpu_memory_fraction 0.9", "--kv_cache_dtype fp8", "--max_num_tokens 8192", "--config trtllm.yaml"]) expect(text).toContain(flag);
+    for (const flag of ["--tp_size 2", "--max_seq_len 32768", "--free_gpu_memory_fraction 0.9", "--kv_cache_dtype fp8", "--max_num_tokens 8192", '--config "$config_dir/trtllm.yaml"']) expect(text).toContain(flag);
     const moe = cfg.models.find((m) => isMoE(m) && m.expertParamsB && m.family.startsWith("DeepSeek"))!;
     expect(command({ eng: "tensorrt-llm", gpu: "b200", model: moe.id, n: "8", mode: "dp-ep", ctx: "8192" })!.text).toContain("enable_attention_dp: true");
   });
@@ -216,6 +262,65 @@ describe("launch commands", () => {
     expect(text).toContain("OLLAMA_CONTEXT_LENGTH=8192 OLLAMA_NUM_PARALLEL=1 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_SCHED_SPREAD=1 ollama serve");
     expect(text).toContain("PARAMETER num_batch 512");
     expect(text).toContain("ollama ps");
+  });
+
+  it("gives no command for incompatible options, and keeps it when only memory is short", () => {
+    const refused: [string, QueryParams][] = [
+      ["sliding-window-kv-format", { eng: "mlx", model: "gemma-3-4b", kv: "mlx-4bit", ctx: "8192" }],
+      ["tp-unsupported", { eng: "ollama", model: "qwen3-8b", n: "2", tp: "2", ctx: "8192" }],
+      ["context-above-max", { eng: "vllm", model: "qwen3-8b", gpu: "h100", ctx: "1000000" }],
+    ];
+    for (const [code, q] of refused) {
+      expect(codes(q)).toContain(code);
+      expect(command(q)).toBeNull();
+      expect(report(q).command).toBeNull();
+    }
+    const short = { eng: "vllm", model: "qwen3-32b", gpu: "l4", n: "1", ctx: "8192" };
+    expect(codes(short)).toContain("weights-do-not-fit");
+    expect(command(short)!.text).toContain("vllm serve");
+  });
+
+  /** Run the command in bash with stub servers that log their arguments. Existing files must survive. */
+  const run = (text: string, failing?: string) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "kv command "));
+    const bin = path.join(dir, "bin");
+    execFileSync("mkdir", [bin]);
+    const stub = (name: string, body: string) => {
+      writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(path.join(bin, name), 0o755);
+    };
+    for (const name of ["trtllm-serve", "ollama"]) stub(name, `printf '%s\\n' "${name} $*" >> calls`);
+    if (failing) stub(failing, "exit 1");
+    for (const file of ["trtllm.yaml", "Modelfile"]) writeFileSync(path.join(dir, file), "mine");
+    try {
+      try {
+        execFileSync("bash", ["-c", text], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: "pipe" });
+      } catch {
+        // A failed step is what the caller checks, through the calls that did not happen.
+      }
+      for (const file of ["trtllm.yaml", "Modelfile"]) expect(readFileSync(path.join(dir, file), "utf8")).toBe("mine");
+      const calls = existsSync(path.join(dir, "calls")) ? readFileSync(path.join(dir, "calls"), "utf8") : "";
+      const written = readdirSync(dir).filter((f) => /^(trtllm|Modelfile)\../.test(f) && f !== "trtllm.yaml");
+      const content = written.map((f) => readFileSync(path.join(dir, f, ...(f.startsWith("trtllm") ? ["trtllm.yaml"] : [])), "utf8"));
+      return { calls, written, content };
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  };
+
+  it("writes its files under new names and stops when a step fails", () => {
+    const trt = command({ eng: "tensorrt-llm", gpu: "h200", model: "qwen3-32b", n: "2", ctx: "32768" })!.text;
+    const served = run(trt);
+    expect(served.content).toEqual(["enable_chunked_prefill: true\n"]);
+    expect(served.calls).toContain(`--config ./${served.written[0]}/trtllm.yaml`);
+    const ollama = command({ eng: "ollama", gpu: "rtx-4090", model: "qwen3-8b", w: "q4_0", ctx: "8192" })!.text;
+    const created = run(ollama);
+    // Next to model.gguf: Ollama resolves FROM from the directory of the Modelfile.
+    expect(created.content).toEqual(["FROM ./model.gguf\nPARAMETER num_batch 512\n"]);
+    expect(created.calls).toContain(`ollama create qwen3-8b -f ./${created.written[0]}\nollama run qwen3-8b`);
+    expect(run(trt, "mktemp").calls).toBe("");
+    expect(run(trt, "cat").calls).toBe("");
+    expect(run(ollama, "mktemp").calls).not.toMatch(/ollama (create|run)/);
   });
 
   it("keeps llama.cpp on Apple Silicon with one slot", () => {
@@ -238,6 +343,8 @@ describe("API", () => {
     expect(mlx.command).toContain("mlx_lm.server");
     const h100 = await get("eng=mlx&gpu=h100&model=qwen3-8b");
     expect(h100.adjustments).toContainEqual({ parameter: "eng", received: "mlx", retained: "vllm", reason: "incompatible-hardware" });
+    for (const q of ["eng=mlx&model=gemma-3-4b&kv=mlx-4bit&ctx=8192", "eng=ollama&model=qwen3-8b&n=2&tp=2", "eng=tensorrt-llm&model=deepseek-v4-flash&gpu=h200&n=2&ctx=8192&obj=sessions&ns=1"])
+      expect(await get(q)).toMatchObject({ results: { valid: false }, command: null });
   });
 });
 
@@ -254,6 +361,10 @@ describe("catalogue schema", () => {
     expect(issues(engines("mlx", { gpuFormats: { missing: {} } })).join()).toContain("gpuFormats");
     expect(issues(engines("mlx", { slidingWindowExcludedKvFormats: ["missing"] })).join()).toContain("slidingWindowExcludedKvFormats");
     expect(issues(engines("mlx", { vendors: [] })).join()).toContain("vendors");
+    const unknown = { weightFormats: { fp8: { level: "native", memoryFormat: "missing" } } };
+    const at = catalogue.engines.findIndex((e) => e.id === "vllm");
+    expect(issues(engines("vllm", { gpuFormats: { h100: unknown } }))).toEqual([`engines.${at}.gpuFormats.h100.weightFormats.fp8.memoryFormat`]);
+    expect(issues(engines("vllm", { vendorFormats: { amd: unknown } }))).toEqual([`engines.${at}.vendorFormats.amd.weightFormats.fp8.memoryFormat`]);
   });
 
   it("keeps engines written before vendors existed on NVIDIA and AMD", () => {

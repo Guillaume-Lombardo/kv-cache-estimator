@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { contextLabel, vendorLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
+import { contextLabel, hardwareCompatible, vendorLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
 import { GPU_GROUPS } from "@/lib/gpu-groups";
 import { DEFAULT_TARGET_SESSIONS, sizingGroup, type Scenario } from "@/lib/scenario";
@@ -77,8 +77,9 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
   const rows = sort === "cost" ? plans : sortSizingRows(plans, sort);
   const analysis = objective === "load" && <WorkloadPanel config={config} input={input} workload={workload} priceUsd={priceUsd} />;
   const tooLong = objective === "load" && workload.inputTokens + workload.outputTokens > input.contextTokens;
-  // Cards of a covered vendor that the engine still refuses (V100 with TensorRT-LLM).
+  // Cards of a covered vendor that the engine still refuses (V100 with TensorRT-LLM), for this model or for all.
   const excluded = incompatible.filter((g) => input.engine.vendors.includes(g.vendor)).map((g) => g.name).join(", ");
+  const byModel = incompatible.some((g) => hardwareCompatible(input.engine, g));
   return (
     <div className="unified-sizing">
       {!loadFirst && <SizingFields input={input} scenario={scenario} onUpdate={onUpdate} />}
@@ -98,8 +99,8 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
         </select></label>
       </div>
       {incompatible.length > 0 && <p className="hint">{t(
-        `${incompatible.length} carte${incompatible.length > 1 ? "s" : ""} non prise${incompatible.length > 1 ? "s" : ""} en charge par ${input.engine.name} (matériel couvert : ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` sauf ${excluded}`}).`,
-        `${incompatible.length} card${incompatible.length > 1 ? "s" : ""} not supported by ${input.engine.name} (hardware covered: ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` except ${excluded}`}).`,
+        `${incompatible.length} carte${incompatible.length > 1 ? "s" : ""} non prise${incompatible.length > 1 ? "s" : ""} en charge par ${input.engine.name}${byModel ? ` avec ${input.model.name}` : ""} (matériel couvert : ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` sauf ${excluded}`}).`,
+        `${incompatible.length} card${incompatible.length > 1 ? "s" : ""} not supported by ${input.engine.name}${byModel ? ` with ${input.model.name}` : ""} (hardware covered: ${input.engine.vendors.map(vendorLabel).join(", ")}${excluded && ` except ${excluded}`}).`,
       )}</p>}
       <PlanStrategies strategy={strategy} recommendations={recommendations} objective={objective} onChange={(strategy) => onUpdate({ strategy })} />
       {!recommendations.simplicity && <p role="status" className="error-box">

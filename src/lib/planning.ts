@@ -210,7 +210,7 @@ export function sizeForTarget(
   const rows: SizingRow[] = [];
   const maxCtx = base.model.maxContextExtended ?? base.model.maxContext;
   const t = tr(base.lang ?? "fr");
-  for (const gpu of cfg.gpus.filter((g) => hardwareCompatible(base.engine, g))) {
+  for (const gpu of cfg.gpus.filter((g) => hardwareCompatible(base.engine, g, base.model))) {
     const { wfId, kfId, notes } = formatsFor(cfg, base, gpu);
 
     let found: SizingRow | null = null;

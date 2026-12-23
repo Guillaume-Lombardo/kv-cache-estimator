@@ -165,9 +165,13 @@ export function WorkloadPanel({
       )}
 
       <p className="hint">
+        {t("Modèle au premier ordre, sans file d'attente : ", "First-order model without queueing: ")}
+        {input.engine.features.kvPaging === false
+          ? t("KV non paginé, chaque requête réserve son contexte complet ; ", "KV is not paged, so each request reserves its full context; ")
+          : t("chaque requête garde en moyenne prompt + sortie/2 tokens de KV ; ", "each request holds prompt + output/2 KV tokens on average; ")}
         {t(
-          "Modèle au premier ordre, sans file d'attente : chaque requête garde en moyenne prompt + sortie/2 tokens de KV ; les prefills prennent une part u de la capacité agrégée et ralentissent les étapes limitées par le calcul de 1/(1−u) ; TTFT = prefill seul/(1−u) ; concurrence = débit × (TTFT + sortie × ITL). Les instances identiques se partagent le débit derrière un routeur. En P/D, le pool prefill transfère le KV du prompt au pool decode par le réseau (",
-          "First-order model without queueing: each request holds prompt + output/2 KV tokens on average; prefills take a share u of aggregate capacity and slow compute-bound steps by 1/(1−u); TTFT = single prefill/(1−u); concurrency = rate × (TTFT + output × ITL). Identical instances share the rate behind a router. In P/D, the prefill pool sends the prompt KV to the decode pool over the network (",
+          "les prefills prennent une part u de la capacité agrégée et ralentissent les étapes limitées par le calcul de 1/(1−u) ; TTFT = prefill seul/(1−u) ; concurrence = débit × (TTFT + sortie × ITL). Les instances identiques se partagent le débit derrière un routeur. En P/D, le pool prefill transfère le KV du prompt au pool decode par le réseau (",
+          "prefills take a share u of aggregate capacity and slow compute-bound steps by 1/(1−u); TTFT = single prefill/(1−u); concurrency = rate × (TTFT + output × ITL). Identical instances share the rate behind a router. In P/D, the prefill pool sends the prompt KV to the decode pool over the network (",
         )}
         {config.performance.networkGBsPerGpu} {t("Go/s par GPU). Prix indicatifs, réglables dans le YAML.", "GB/s per GPU). Indicative prices, adjustable in the YAML.")}
       </p>

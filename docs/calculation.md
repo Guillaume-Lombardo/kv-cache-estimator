@@ -79,13 +79,13 @@ Any blocking error marks the configuration invalid. The UI retains theoretical m
 
 ### Session counts in JSON exports, the API and the CLI
 
-`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The scheduler limit models `maxNumSeqs` only. A lower vLLM token budget per step (`mbt`) can further restrict decoding, so throughput may be optimistic in that case. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests.
+`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The scheduler limit models `maxNumSeqs` only. A lower vLLM token budget per step (`mbt`) can further restrict decoding, so throughput may be optimistic in that case. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests. Without KV paging, it stays at the full context.
 
 For example, `pnpm run estimate eng=vllm model=qwen3-8b gpu=a100-80 n=1 ctx=1024 in=1023 out=1` gives 386 resident sessions and a scheduler limit of 256. Up to 256 sessions can decode at once. A target of 300 requires two one-GPU replicas with a combined active capacity of 512.
 
 ### Deployment plans in JSON
 
-The JSON export, API and CLI add a `sizing` object independently of the visible tab. Version 1 has `version: 1`, `objective` (`sessions` or `load`), `targetSessions` (the effective `ns` for sessions, otherwise `null`), `rows` and `incompatibleGpus` (IDs of the cards of the selected group that the engine does not support, absent from `rows`). The inputs for load sizing are in `scenario.workload`. The separate top-level `workload` always analyzes the selected instance shape, even in sessions mode.
+The JSON export, API and CLI add a `sizing` object independently of the visible tab. Version 1 has `version: 1`, `objective` (`sessions` or `load`), `targetSessions` (the effective `ns` for sessions, otherwise `null`), `rows` and `incompatibleGpus` (IDs of the cards of the selected group on which the engine does not run the model, absent from `rows`). The inputs for load sizing are in `scenario.workload`. The separate top-level `workload` always analyzes the selected instance shape, even in sessions mode.
 
 The additive fields `strategy` and `group` default to `cost` and `all`. The `rows` array keeps the selected strategy’s shape per card in the selected group, in cost order regardless of the browser sort. The `recommendations` object maps `cost`, `simplicity` and `headroom` to their respective winning rows, or `null` when none qualify. A different strategy can choose a different shape for the same card.
 
@@ -93,7 +93,7 @@ Each row contains `gpuId`, a localized `note` or `null`, and the best `plan` or 
 
 - `headroom` as a fraction from 0 to 1, `limitingFactor` (`capacity`, `prefill`, `ttft` or `itl`) and estimated server counts (`nodes` for the deployment and `nodesPerInstance` for one replica).
 - `gpus` = `replicas` × `gpusPerInstance`, with `mode`, `tp`, `pp`, `weightFormat` and `kvFormat` for one replica, including format fallbacks.
-- `concurrency` (required across replicas, unrounded for load) and `capacity` (replicas times the smaller of `kvCapacityPerInstance` and `schedulerLimitPerInstance`). KV capacity uses the full context for sessions and average resident length for load.
+- `concurrency` (required across replicas, unrounded for load) and `capacity` (replicas times the smaller of `kvCapacityPerInstance` and `schedulerLimitPerInstance`). KV capacity uses the full context for sessions. For load, it uses the average resident length, or the full context when the engine does not page its KV cache.
 - `ttftSeconds`, `itlMs` and `cost` for the deployment. Missing prices give `cost: null`. Otherwise cost contains `usdPerHour`, `usdPerMillionOutput` and `usdPerMillionTotal`. Sessions count only decoded tokens, so both token costs are equal.
 - `disaggregatedGpus` for a separate prefill/decode deployment of the same shape when available for load, otherwise `null`.
 
@@ -114,7 +114,7 @@ Each row contains `gpuId`, a localized `note` or `null`, and the best `plan` or 
 - Total physical free KV memory = total usable memory - physical weights, including replicas. A separate conservative budget multiplies the limiting GPU's free memory by GPU count. This budget drives session capacity and is shown when it differs from physical free memory.
 - Model plus one KV reports physical usage, including replication. Its fit verdict uses the limiting GPU; a logical sum is also shown when different.
 - Recommendations exclude blocking format, parallelism, context and capacity errors. A visible-memory override applies only to its original GPU type.
-- Launch commands use the native repository or a format-specific `checkpoints` mapping. Missing checkpoints are explicitly marked as required input.
+- Launch commands use the native repository or a format-specific `checkpoints` mapping. Missing checkpoints are explicitly marked as required input. No command is given (`command: null`) when the engine, card, model, formats or parallel layout are incompatible. A lack of memory alone does not remove it. Files that a command writes get a new name, so existing ones are never overwritten.
 - CPU offload parks queued, preempted or reusable sessions. It does not increase simultaneous decoding capacity. Reload time = per-GPU KV / CPU-to-GPU bandwidth.
 
 ### Prefill and decode
@@ -130,7 +130,7 @@ Each pass sums four times. For non-routed weights, routed experts and attention 
 
 ### Workload and limits
 
-- Workload (first order, no queueing): each request holds input + output/2 KV tokens on average, and concurrency is capped by that capacity and `maxNumSeqs`. Prefills take a share u = rate × prefill service seconds; compute-bound steps slow down by 1/(1 − u). TTFT = single-prompt prefill / (1 − u), ITL = step time at the solved concurrency, concurrency = rate × (TTFT + output × ITL) by Little's law. Replicas share the rate evenly. Costs use `priceUsdPerHour` from the catalogue (indicative on-demand prices, October 2026) or the price entered for the selected card.
+- Workload (first order, no queueing): each request holds input + output/2 KV tokens on average. When the engine does not page its KV cache (`kvPaging: false`: MLX, llama.cpp, Ollama), it reserves its full context instead. Concurrency is capped by that capacity and `maxNumSeqs`. Prefills take a share u = rate × prefill service seconds; compute-bound steps slow down by 1/(1 − u). TTFT = single-prompt prefill / (1 − u), ITL = step time at the solved concurrency, concurrency = rate × (TTFT + output × ITL) by Little's law. Replicas share the rate evenly. Costs use `priceUsdPerHour` from the catalogue (indicative on-demand prices, October 2026) or the price entered for the selected card.
 - In prefill/decode disaggregation, each instance has bandwidth B = GPUs per instance × `performance.networkGBsPerGpu` × 10⁹ bytes/s. Prefill TTFT includes one prompt's KV bytes (including replication) divided by B. The decode pool runs without prefill interference. Both pools must sustain the full KV stream of requests/s × KV bytes per prompt. It must fit within prefill replicas × B outbound and decode replicas × B inbound, in addition to the memory and latency constraints.
 - Not modelled: prefix-cache reuse, speculative decoding, LoRA adapters, vision/audio encoder activations, DeepSeek V4 compressor state, allocator fragmentation beyond the reserve, queueing before prefill, and network latency between prefill and decode pools. The report and the UI list these items.
 
@@ -172,8 +172,9 @@ Pool preallocation, PP, DP-attention and offload remain unverified in this profi
 NVIDIA only. The profile follows `trtllm-serve` 1.3.0 with the PyTorch backend: [supported hardware](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/docs/source/supported-hardware.md), [quantization matrix](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/docs/source/features/quantization.md) and [memory accounting](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/tensorrt_llm/_torch/pyexecutor/_util.py).
 
 - KV budget = `--free_gpu_memory_fraction` × (visible memory − weights − activations − fixed memory). The same 10% reserve therefore leaves more KV memory than in vLLM.
-- Formats follow the matrix by architecture: no FP8 on Ampere, NVFP4 on Blackwell only, no AWQ/GPTQ on sm120. V100 is refused. Cards of a supported architecture that are missing from the official list are unverified.
-- Chunked prefill is assumed. It is off by default, so the suggested command turns it on in `trtllm.yaml`, along with attention DP and the host cache, which have no command-line option.
+- Formats follow the matrix by architecture: no FP8 weights on Ampere (FP8 KV cache remains available there), NVFP4 on Blackwell only, no AWQ/GPTQ on sm120. V100 is refused. Cards of a supported architecture that are missing from the official list are unverified.
+- DeepSeek V4 and Kimi K3, variants included, run on Blackwell only. Other cards raise a blocking error and are left out of sizing.
+- Chunked prefill is assumed. It is off by default, so the suggested command turns it on in a `trtllm.yaml` written to a new directory, along with attention DP and the host cache, which have no command-line option.
 - The 0.5 GiB of fixed memory and 1 GiB of CUDA graphs per GPU are assumptions. Compare them with the startup log.
 
 ### Apple Silicon and MLX

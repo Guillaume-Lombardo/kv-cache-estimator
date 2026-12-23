@@ -64,6 +64,7 @@ Engine entries describe their hardware and its restrictions:
 |---|---|
 | `vendors` | Vendors the engine runs on, `[nvidia, amd]` when omitted. Other cards are incompatible |
 | `gpus` | Support level of the engine on a given card, for example `unsupported` for TensorRT-LLM on V100 |
+| `modelGpus` | Model series that run only on some GPU architectures: `models` (matched in the id, name or repository, variants included), `architectures` and an optional `note` |
 | `vendorFormats`, `gpuFormats` | Format support for one vendor or one card. They can only lower the engine's general support |
 | `features.disaggregation` | `false` skips prefill/decode disaggregation in sizing. Default `true` |
 | `slidingWindowExcludedKvFormats` | KV formats refused for models with sliding-window layers |

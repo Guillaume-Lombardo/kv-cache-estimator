@@ -363,6 +363,11 @@ engines:
       rtx-4090: *trtUnlisted
       rtx-5090: &trtSm120 { level: unverified, note: { fr: "sm120 présent dans la matrice de quantification, carte absente de la liste officielle.", en: "sm120 appears in the quantization matrix, card missing from the official list." } }
       rtx-pro-6000: *trtSm120
+    # Supported model list: architectures restricted to some GPU generations, variants included.
+    modelGpus:
+      - models: [deepseek-v4, kimi-k3]
+        architectures: [Blackwell]
+        note: { fr: "DeepSeek V4 et Kimi K3 : Blackwell uniquement dans TensorRT-LLM.", en: "DeepSeek V4 and Kimi K3: Blackwell only in TensorRT-LLM." }
     # Quantization matrix by architecture.
     gpuFormats:
       a100-40: &trtAmpere

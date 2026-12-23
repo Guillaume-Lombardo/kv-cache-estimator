@@ -1,4 +1,4 @@
-import type { EngineSpec, GpuSpec, Support, SupportLevel, WeightFormat } from "../config-schema";
+import type { EngineSpec, GpuSpec, ModelSpec, Support, SupportLevel, WeightFormat } from "../config-schema";
 import { tr, type Lang } from "../i18n";
 import type { Vendor } from "../schema/common";
 
@@ -11,15 +11,28 @@ export function supportOf(map: Record<string, Support>, id: string, missing: Sup
 const VENDOR_LABELS: Record<Vendor, string> = { nvidia: "NVIDIA", amd: "AMD", apple: "Apple" };
 export const vendorLabel = (v: Vendor) => VENDOR_LABELS[v];
 
-/** Whether an engine runs on a card at all: vendors covered by its profile, then its per-card entries. */
-export function hardwareSupport(engine: EngineSpec, gpu: GpuSpec, lang: Lang = "fr"): Support {
+/** Whether a model belongs to a series such as `kimi-k3`: a version may follow (K3.1), another digit may not. */
+function inSeries(model: ModelSpec, series: string): boolean {
+  return [model.id, model.name, model.source?.split("/").pop() ?? ""].some((name) =>
+    `-${name.toLowerCase().replace(/[^a-z0-9.]+/g, "-")}`.split(`-${series}`).slice(1).some((rest) => !/^\d/.test(rest)));
+}
+
+/**
+ * Whether an engine runs on a card at all: vendors covered by its profile, then its per-card entries.
+ * With a model, also the cards the engine requires for its series.
+ */
+export function hardwareSupport(engine: EngineSpec, gpu: GpuSpec, lang: Lang = "fr", model?: ModelSpec): Support {
   if (!engine.vendors.includes(gpu.vendor)) {
     const covered = engine.vendors.map(vendorLabel).join(", ");
     return { level: "unsupported", note: tr(lang)(`Matériel couvert par ce profil : ${covered}.`, `Hardware covered by this profile: ${covered}.`) };
   }
-  return supportOf(engine.gpus, gpu.id, "native");
+  const card = supportOf(engine.gpus, gpu.id, "native");
+  if (!model || card.level === "unsupported") return card;
+  const refused = engine.modelGpus.find((r) => r.models.some((s) => inSeries(model, s)) && !r.architectures.some((a) => gpu.architecture.startsWith(a)));
+  return refused ? { level: "unsupported", note: refused.note } : card;
 }
-export const hardwareCompatible = (engine: EngineSpec, gpu: GpuSpec) => hardwareSupport(engine, gpu).level !== "unsupported";
+export const hardwareCompatible = (engine: EngineSpec, gpu: GpuSpec, model?: ModelSpec) =>
+  hardwareSupport(engine, gpu, undefined, model).level !== "unsupported";
 
 /** Support of a format in an engine. Restriction maps (vendor, then card) can only lower the general support. */
 export function engineSupport(engineMap: Record<string, Support>, id: string, ...restrictions: (Record<string, Support> | undefined)[]): Support {
