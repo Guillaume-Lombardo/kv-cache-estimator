@@ -343,8 +343,57 @@ try {
     await waitForParam("eng", "sglang");
     assert.equal(param("kv"), "fp8");
     assert.equal(param("w"), "int4");
+
+    // Engine and card stay compatible in both directions, in the form, the sizing table and the command.
+    const engineRadio = (name) => engines.getByRole("radio", { name });
+    const pickGpu = async (family) => {
+      const catalog = journey.locator(".gpu-catalog");
+      if (!(await catalog.evaluate((el) => el.open))) await catalog.locator("summary").click();
+      await catalog.getByRole("radio", { name: family }).click();
+    };
+    await journey.goto(`${origin}${basePath}/?eng=vllm&gpu=h100&n=2&model=qwen3-8b&ctx=8192`, { waitUntil: "networkidle" });
+    await engineRadio(/^MLX/).click();
+    await waitForParam("eng", "mlx");
+    assert.match(param("gpu"), /^m\d-/);
+    assert.equal(param("n"), "1");
+    await journey.getByText(/H100 SXM n'est pas pris en charge par MLX/).waitFor();
+    assert.match(await journey.locator("body").innerText(), /mlx_lm\.server/);
+    assert.doesNotMatch(await journey.locator("#ctx-hint").innerText(), /--/);
+    await fits();
+    await button("Switch to English").click();
+    await journey.getByText(/H100 SXM is not supported by MLX/).waitFor();
+    await button("Passer en français").click();
+    await journey.locator("#tab-sizing").click();
+    await journey.locator("#sizing-objective").selectOption("sessions");
+    await target.fill("2");
+    await target.press("Enter");
+    await waitForParam("ns", "2");
+    assert.ok(await journey.locator(".filter-row").getByRole("button", { name: /AMD/ }).isDisabled());
+    const cards = await journey.locator(".sizing-table tbody tr td:first-child").allInnerTexts();
+    assert.ok(cards.length > 0 && cards.every((text) => /M\d (Max|Ultra|Pro)/.test(text)), cards.join(" | "));
+    await fits();
+    await journey.locator(".sizing-apply").first().click();
+    await waitForParam("tab", "detail");
+    assert.equal(param("eng"), "mlx");
+    assert.match(param("gpu"), /^m\d-/);
+    await pickGpu(/^MI300X/);
+    await waitForParam("gpu", "mi300x");
+    assert.equal(param("eng"), "vllm");
+    await journey.getByText(/MLX \(mlx-lm\) ne prend pas en charge MI300X/).waitFor();
+    await engineRadio(/^TensorRT-LLM/).click();
+    await waitForParam("eng", "tensorrt-llm");
+    assert.equal(param("gpu"), "h100");
+    assert.match(await journey.locator("body").innerText(), /trtllm-serve/);
+    await pickGpu(/^M5 Ultra/);
+    await waitForParam("gpu", "m5-ultra-96");
+    assert.notEqual(param("eng"), "tensorrt-llm");
+    await engineRadio(/^Ollama/).click();
+    await waitForParam("eng", "ollama");
+    assert.equal(param("gpu"), "m5-ultra-96");
+    assert.match(await journey.locator("body").innerText(), /OLLAMA_CONTEXT_LENGTH=8192/);
+    await fits();
     await journey.close();
-    console.log(`PASS ${width}px: drafts, sizing, comparison, imports, shared link and instance`);
+    console.log(`PASS ${width}px: drafts, sizing, comparison, imports, shared link, instance and engine/card switches`);
   }
 } catch (error) {
   problems.push(error.stack ?? String(error));

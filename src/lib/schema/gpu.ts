@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { supportSchema, text } from "./common";
+import { supportSchema, text, VENDORS } from "./common";
 
 /** Card groups offered by the GPU picker. */
 export const GPU_SEGMENTS = ["datacenter", "pcie"] as const;
@@ -12,20 +12,29 @@ export const gpuSchema = z.strictObject({
   family: z.string().optional(),
   /** Variant label within the family (e.g. "SXM 80 GB"). */
   variant: text.optional(),
-  /** datacenter: HBM with a GPU-to-GPU fabric; pcie: PCIe / GDDR cards (inference servers, workstations). */
+  /** datacenter: HBM with a GPU-to-GPU fabric; pcie: PCIe / GDDR cards (inference servers, workstations). Apple Silicon has its own group. */
   segment: z.enum(GPU_SEGMENTS).default("datacenter"),
-  vendor: z.enum(["nvidia", "amd"]).default("nvidia"),
+  vendor: z.enum(VENDORS).default("nvidia"),
   /** Indicative on-demand price per GPU-hour, in USD (cost estimates only). */
   priceUsdPerHour: z.number().positive().optional(),
   priceNote: text.optional(),
   architecture: z.string(),
   computeCapability: z.string(),
-  /** Driver-visible memory, in GiB. */
+  /** Driver-visible memory, in GiB. With unified memory: what Metal lets the GPU use by default. */
   memoryGiB: z.number().positive(),
+  /** CPU and GPU share one memory (Apple Silicon): `memoryGiB` is only the part the GPU may use. */
+  unifiedMemory: z
+    .strictObject({
+      /** Physical memory of the machine, in GiB. */
+      totalGiB: z.number().positive(),
+      /** Memory always left to the operating system and applications, in GiB, even if the GPU limit is raised. */
+      systemReserveGiB: z.number().positive(),
+    })
+    .optional(),
   memoryLabel: text,
   /** Memory bandwidth, in TB/s. */
   bandwidthTBs: z.number().positive(),
-  /** Dense tensor-core throughput (without sparsity), in TFLOPS. */
+  /** Dense matrix throughput (without sparsity), in TFLOPS. Apple publishes none: equivalents derived from measured prefill. */
   tflops: z.strictObject({
     bf16: z.number().positive(),
     fp8: z.number().positive().optional(),

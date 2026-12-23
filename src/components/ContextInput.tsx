@@ -8,8 +8,8 @@ import { usePrefs } from "./Prefs";
 const nearestStep = (tokens: number) =>
   CONTEXT_STEPS.reduce((best, s, i) => (Math.abs(Math.log2(s / tokens)) < Math.abs(Math.log2(CONTEXT_STEPS[best] / tokens)) ? i : best), 0);
 
-/** Context length: any value, typed or picked from the presets and model limits. */
-export function ContextInput({ model, value, onChange }: { model: ModelSpec; value: number; onChange: (tokens: number) => void }) {
+/** Context length: any value, typed or picked from the presets and model limits. `flag`: engine option that sets it, if any. */
+export function ContextInput({ model, value, flag, onChange }: { model: ModelSpec; value: number; flag?: string; onChange: (tokens: number) => void }) {
   const { t, fmt } = usePrefs();
   const [text, setText] = useState(contextLabel(value));
   useEffect(() => setText(contextLabel(value)), [value]);
@@ -84,9 +84,9 @@ export function ContextInput({ model, value, onChange }: { model: ModelSpec; val
       </div>
       <p className="hint" id="ctx-hint">
         {!valid && <span className="field-error" role="status">{t(`Saisissez de ${fmt.int(MIN_CONTEXT)} à ${fmt.int(MAX_CONTEXT)} tokens. `, `Enter ${fmt.int(MIN_CONTEXT)} to ${fmt.int(MAX_CONTEXT)} tokens. `)}</span>}
-        {t("Valeur libre (", "Any value (")}
-        <code>--max-model-len</code>
-        {t(") ou paliers.", ") or presets.")}
+        {t("Valeur libre", "Any value")}
+        {flag && <> (<code>{flag}</code>)</>}
+        {t(" ou paliers.", " or presets.")}
         <span className="legend-ext"> ■ extension</span>
         <span className="legend-over"> ■ {t("hors limite", "out of range")}</span>
       </p>

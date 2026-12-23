@@ -8,6 +8,7 @@ import {
   contextLabel,
   estimate,
   GIB,
+  hardwareSupport,
   isMoE,
   isValidTp,
   kvSupport,
@@ -19,9 +20,9 @@ import {
 import { estimateConfidence } from "@/lib/confidence";
 import { localize, type Lang } from "@/lib/i18n";
 import { estimatePerf } from "@/lib/perf";
-import { defaultTp, divisors, gpuCountOptions, maxTp, pickKvFormat, pickWeightFormat } from "@/lib/planning";
+import { compatibleEngine, compatibleGpu, defaultTp, divisors, gpuCountOptions, maxTp, pickKvFormat, pickWeightFormat } from "@/lib/planning";
 import { buildReport, UNMODELLED } from "@/lib/report";
-import { adjustmentMessage, launchCommand, resolveScenario, scenarioFromQuery, scenarioToQuery, type QueryParams, type Scenario } from "@/lib/scenario";
+import { adjustmentMessage, launchCommand, resolveScenario, scenarioFromQuery, scenarioToQuery, sizingGroup, type QueryParams, type Scenario } from "@/lib/scenario";
 import { ChipGroup, type ChipOption } from "./ChipGroup";
 import { ComparePanel } from "./ComparePanel";
 import { ConfidencePanel } from "./ConfidencePanel";
@@ -121,6 +122,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const kf = config.kvCacheFormats.find((f) => f.id === s.kf)!;
   const ctx = s.ctx;
 
+  const weightLabel = (id: string) => config.weightFormats.find((f) => f.id === id)?.label ?? id;
+  const kvLabel = (id: string) => config.kvCacheFormats.find((f) => f.id === id)?.label ?? id;
+
   // --- Changes with automatic adjustment
   const dpAllowed = (m: ModelSpec, e: EngineSpec) => isMoE(m) && e.features.dpAttention !== false;
 
@@ -134,8 +138,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     } else if (nextWf !== s.wf)
       msgs.push(
         notice(
-          `Poids ${wf.label} non supportés (${g.name}, ${e.name}) → ${nextWf.toUpperCase()}.`,
-          `${wf.label} weights not supported (${g.name}, ${e.name}) → ${nextWf.toUpperCase()}.`,
+          `Poids ${wf.label} non supportés (${g.name}, ${e.name}) → ${weightLabel(nextWf)}.`,
+          `${wf.label} weights not supported (${g.name}, ${e.name}) → ${weightLabel(nextWf)}.`,
         ),
       );
     let nextKf = pickKvFormat(config, g, e, s.kf);
@@ -145,17 +149,19 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
       msgs.push(
         usable(kvSupport(g, e, s.kf))
           ? notice("KV BF16 disponible → BF16.", "BF16 KV available → BF16.")
-          : notice(`KV ${kf.label} non supporté → ${nextKf.toUpperCase()}.`, `${kf.label} KV not supported → ${nextKf.toUpperCase()}.`),
+          : notice(`KV ${kf.label} non supporté → ${kvLabel(nextKf)}.`, `${kf.label} KV not supported → ${kvLabel(nextKf)}.`),
       );
     return { wf: nextWf, kf: nextKf };
   };
 
-  /** Keep the GPU count when it is still offered for this card, model and engine; otherwise fall back to 8. */
+  /** Keep the GPU count when it is still offered for this card, model and engine; otherwise use at most 8. */
   const adjustCount = (m: ModelSpec, g: GpuSpec, e: EngineSpec, msgs: Notice[]) => {
-    if (gpuCountOptions(config, g, m, e).includes(s.gpuCount)) return s.gpuCount;
+    const counts = gpuCountOptions(config, g, m, e);
+    if (counts.includes(s.gpuCount)) return s.gpuCount;
+    const fallback = Math.min(8, counts[counts.length - 1]);
     const why = g.id !== gpu.id ? g.name : m.id !== model.id ? m.name : e.name;
-    msgs.push(notice(`${s.gpuCount} GPUs non proposé pour ${why} → 8.`, `${s.gpuCount} GPUs not offered for ${why} → 8.`));
-    return 8;
+    msgs.push(notice(`${s.gpuCount} GPUs non proposé pour ${why} → ${fallback}.`, `${s.gpuCount} GPUs not offered for ${why} → ${fallback}.`));
+    return fallback;
   };
 
   const setModel = (id: string) => {
@@ -165,8 +171,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     if (nextWf !== m.nativeWeightFormat)
       msgs.push(
         notice(
-          `Format natif ${m.nativeWeightFormat.toUpperCase()} indisponible → ${nextWf.toUpperCase()}.`,
-          `Native ${m.nativeWeightFormat.toUpperCase()} format unavailable → ${nextWf.toUpperCase()}.`,
+          `Format natif ${m.nativeWeightFormat.toUpperCase()} indisponible → ${weightLabel(nextWf)}.`,
+          `Native ${m.nativeWeightFormat.toUpperCase()} format unavailable → ${weightLabel(nextWf)}.`,
         ),
       );
     let mode = s.mode;
@@ -176,33 +182,55 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     }
     const n = adjustCount(m, gpu, engine, msgs);
     setNotices(msgs);
-    setS({ ...s, modelId: id, wf: nextWf, mode, gpuCount: n, tp: defaultTp(m, gpu, n) });
+    setS({ ...s, modelId: id, wf: nextWf, mode, gpuCount: n, tp: defaultTp(m, gpu, n, engine) });
+  };
+  /** Parallel mode and sizing filter still valid with this engine. */
+  const adjustToEngine = (e: EngineSpec, msgs: Notice[]) => {
+    let { mode } = s;
+    if (mode === "dp-ep" && !dpAllowed(model, e)) {
+      mode = "tp-pp";
+      msgs.push(notice(`DP-attention indisponible dans ${e.name} → TP/PP.`, `DP-attention unavailable in ${e.name} → TP/PP.`));
+    }
+    const group = sizingGroup(config, e, s.group);
+    if (s.group && group !== s.group)
+      msgs.push(notice(`Filtre de cartes sans carte compatible avec ${e.name} → toutes.`, `Card filter without a card compatible with ${e.name} → all.`));
+    return { mode, group };
   };
   const setGpu = (id: string) => {
     const g = config.gpus.find((x) => x.id === id)!;
+    const e = compatibleEngine(config, g, engine) ?? engine;
     const msgs: Notice[] = [];
-    const n = adjustCount(model, g, engine, msgs);
-    const f = adjustFormats(model, g, engine, msgs);
+    if (e.id !== engine.id)
+      msgs.push(notice(`${engine.name} ne prend pas en charge ${g.name} → ${e.name}.`, `${engine.name} does not support ${g.name} → ${e.name}.`));
+    const { mode, group } = adjustToEngine(e, msgs);
+    const n = adjustCount(model, g, e, msgs);
+    const f = adjustFormats(model, g, e, msgs);
     // Custom visible memory belongs to one GPU type: reset it when switching.
     if (s.memGiB !== undefined)
       msgs.push(
         notice(`Mémoire visible personnalisée (${s.memGiB} Gio) réinitialisée pour ${g.name}.`, `Custom visible memory (${s.memGiB} GiB) reset for ${g.name}.`),
       );
     setNotices(msgs);
-    setS({ ...s, gpuId: id, gpuCount: n, tp: defaultTp(model, g, n), ...f, memGiB: undefined, priceUsd: undefined });
+    setS({ ...s, gpuId: id, engineId: e.id, mode, group, gpuCount: n, tp: defaultTp(model, g, n, e), ...f, memGiB: undefined, priceUsd: undefined });
   };
   const setEngine = (id: string) => {
     const e = config.engines.find((x) => x.id === id)!;
+    const g = compatibleGpu(config, e, gpu) ?? gpu;
+    const newCard = g.id !== gpu.id;
     const msgs: Notice[] = [];
-    const f = adjustFormats(model, gpu, e, msgs);
-    let mode = s.mode;
-    if (mode === "dp-ep" && !dpAllowed(model, e)) {
-      mode = "tp-pp";
-      msgs.push(notice(`DP-attention indisponible dans ${e.name} → TP/PP.`, `DP-attention unavailable in ${e.name} → TP/PP.`));
+    if (newCard) {
+      msgs.push(notice(`${gpu.name} n'est pas pris en charge par ${e.name} → ${g.name}.`, `${gpu.name} is not supported by ${e.name} → ${g.name}.`));
+      if (s.memGiB !== undefined) msgs.push(notice("Mémoire visible personnalisée réinitialisée (autre carte).", "Custom visible memory reset (different card)."));
     }
-    const n = adjustCount(model, gpu, e, msgs);
+    const f = adjustFormats(model, g, e, msgs);
+    const { mode, group } = adjustToEngine(e, msgs);
+    const n = adjustCount(model, g, e, msgs);
     setNotices(msgs);
-    setS({ ...s, engineId: id, mode, ...f, ...(n !== s.gpuCount && { gpuCount: n, tp: defaultTp(model, gpu, n) }) });
+    setS({
+      ...s, engineId: id, mode, group, ...f,
+      ...((newCard || n !== s.gpuCount || e.features.tensorParallel === false) && { gpuCount: n, tp: defaultTp(model, g, n, e) }),
+      ...(newCard && { gpuId: g.id, memGiB: undefined, priceUsd: undefined }),
+    });
   };
   const update = (patch: Partial<Scenario>) => {
     setNotices([]);
@@ -253,7 +281,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     const msgs = [notice(`${m.name} ajouté à la liste des modèles.`, `${m.name} added to the model list.`)];
     const n = adjustCount(m, gpu, engine, msgs);
     setNotices(msgs);
-    setS({ ...s, modelId: m.id, wf: nextWf, mode: s.mode === "dp-ep" && !dpAllowed(m, engine) ? "tp-pp" : s.mode, gpuCount: n, tp: defaultTp(m, gpu, n) });
+    setS({ ...s, modelId: m.id, wf: nextWf, mode: s.mode === "dp-ep" && !dpAllowed(m, engine) ? "tp-pp" : s.mode, gpuCount: n, tp: defaultTp(m, gpu, n, engine) });
     return true;
   };
   const clearImported = () => {
@@ -292,7 +320,12 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const command = launchCommand(input, est.tp, est.pp);
 
   // --- Options
-  const weightOptions: ChipOption[] = config.weightFormats.map((f) => {
+  /** Formats that neither the card nor the engine knows (MLX formats on NVIDIA) are left out rather than greyed out. */
+  const relevant = (map: "weightFormats" | "kvCacheFormats", selected: string) => (f: { id: string }) =>
+    f.id === selected || f.id in gpu[map] || f.id in engine[map];
+  const weightFormats = config.weightFormats.filter(relevant("weightFormats", s.wf));
+  const kvFormats = config.kvCacheFormats.filter(relevant("kvCacheFormats", s.kf));
+  const weightOptions: ChipOption[] = weightFormats.map((f) => {
     const sup = weightSupport(gpu, engine, f.id, lang);
     const official = model.officialWeightFormats.includes(f.id);
     const bits = f.id === model.nativeWeightFormat && model.nativeBitsPerParam ? model.nativeBitsPerParam : f.bitsPerParam;
@@ -307,7 +340,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
       title: [f.description, sup.level !== "native" ? supportLevelLabel(sup.level, lang) : null, sup.note, model.weightFormatNotes[f.id]?.note].filter(Boolean).join("\n"),
     };
   });
-  const kvOptions: ChipOption[] = config.kvCacheFormats.map((f) => {
+  const kvOptions: ChipOption[] = kvFormats.map((f) => {
     const sup = kvSupport(gpu, engine, f.id, lang);
     return {
       id: f.id,
@@ -345,7 +378,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     },
   ];
   const tpOptions: ChipOption[] = divisors(s.gpuCount).map((d) => {
-    const valid = isValidTp(model, d);
+    const offered = d === 1 || engine.features.tensorParallel !== false;
+    const valid = offered && isValidTp(model, d);
     const crosses = d > maxTp(gpu);
     return {
       id: String(d),
@@ -353,7 +387,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
       sub: `PP ${s.gpuCount / d}`,
       level: valid ? undefined : "unsupported",
       warn: valid && (crosses || (d > 1 && !gpu.interconnect.nvlink)),
-      title: !valid
+      title: !offered
+        ? t(`Tensor parallel non supporté par ${engine.name}.`, `Tensor parallel not supported by ${engine.name}.`)
+        : !valid
         ? t(`${model.attentionHeads} têtes d'attention / têtes KV non divisibles par ${d}`, `${model.attentionHeads} attention heads / KV heads not divisible by ${d}`)
         : crosses
           ? gpu.interconnect.nvlink
@@ -364,13 +400,19 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             : undefined,
     };
   });
-  const engineOptions: ChipOption[] = config.engines.map((e) => ({
-    id: e.id,
-    label: e.name,
-    sub: e.confidence === "high" ? undefined : e.confidence === "medium" ? t("partiellement vérifié", "partially verified") : t("profil à compléter", "incomplete profile"),
-    warn: e.confidence !== "high",
-    title: [e.description, ...e.notes].filter(Boolean).join("\n"),
-  }));
+  const engineOptions: ChipOption[] = config.engines.map((e) => {
+    // Selecting an engine that does not run on this card also switches the card: say which one.
+    const target = compatibleGpu(config, e, gpu);
+    const profile = e.confidence === "high" ? undefined : e.confidence === "medium" ? t("partiellement vérifié", "partially verified") : t("profil à compléter", "incomplete profile");
+    return {
+      id: e.id,
+      label: e.name,
+      sub: target && target.id !== gpu.id ? t(`carte → ${target.name}`, `card → ${target.name}`) : profile,
+      level: target ? undefined : "unsupported",
+      warn: e.confidence !== "high",
+      title: [e.description, hardwareSupport(e, gpu, lang).note, ...e.notes].filter(Boolean).join("\n"),
+    };
+  });
 
   const limitationLine = (supports: { label: string; s: Support }[]) => {
     const pick = (l: Support["level"]) => supports.filter((x) => x.s.level === l).map((x) => x.label);
@@ -401,6 +443,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const ov = est.memory.overhead;
   const replicated = est.kv.perRequestClusterBytes > est.kv.perRequestBytes * 1.001;
   const memGiB = s.memGiB ?? gpu.memoryGiB;
+  const memorySource = gpu.vendor === "apple" ? "iogpu.wired_limit_mb" : `${gpu.vendor === "amd" ? "amd-smi" : "nvidia-smi"} MiB`;
 
   const exportJson = () => {
     const data = { generatedAt: new Date().toISOString(), url: window.location.href, ...buildReport(config, models, s, lang) };
@@ -454,13 +497,13 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
 
           {loadFirst && <>
             <SizingFields input={input} scenario={s} onUpdate={update} />
-            <ContextInput model={model} value={ctx} onChange={(v) => update({ ctx: v })} />
+            <ContextInput model={model} value={ctx} flag={engine.flags.maxModelLen} onChange={(v) => update({ ctx: v })} />
           </>}
           <details key={s.start} className="hardware-settings" open={!loadFirst}>
             <summary className="field-label">{loadFirst ? t("Instance de référence", "Reference instance") : t("Matériel", "Hardware")} · {s.gpuCount} × {gpu.name}</summary>
           <div className="hardware-fields">
           <div className="field">
-            <GpuPicker gpus={config.gpus} value={s.gpuId} onChange={setGpu} />
+            <GpuPicker gpus={config.gpus} engine={engine} value={s.gpuId} onChange={setGpu} />
             {gpu.notes.length > 0 && (
               <ul className="gpu-notes">
                 {gpu.notes.map((n) => (
@@ -482,7 +525,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               label={t("Nombre de cartes", "Number of cards")}
               options={countOptions}
               value={String(s.gpuCount)}
-              onChange={(v) => update({ gpuCount: Number(v), tp: defaultTp(model, gpu, Number(v)) })}
+              onChange={(v) => update({ gpuCount: Number(v), tp: defaultTp(model, gpu, Number(v), engine) })}
               className="count"
             />
             {s.gpuCount > 1 && (
@@ -518,16 +561,16 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               </HelpTip>
             </div>
             <ChipGroup label={t("Format des poids", "Weight format")} options={weightOptions} value={s.wf} onChange={(v) => update({ wf: v })} />
-            {limitationLine(config.weightFormats.map((f) => ({ label: f.label, s: weightSupport(gpu, engine, f.id, lang) })))}
+            {limitationLine(weightFormats.map((f) => ({ label: f.label, s: weightSupport(gpu, engine, f.id, lang) })))}
           </div>
 
           <div className="field">
             <label className="field-label">{t("Format du KV cache", "KV cache format")}</label>
             <ChipGroup label={t("Format du KV cache", "KV cache format")} options={kvOptions} value={s.kf} onChange={(v) => update({ kf: v })} />
-            {limitationLine(config.kvCacheFormats.map((f) => ({ label: f.label, s: kvSupport(gpu, engine, f.id, lang) })))}
+            {limitationLine(kvFormats.map((f) => ({ label: f.label, s: kvSupport(gpu, engine, f.id, lang) })))}
           </div>
 
-          {!loadFirst && <ContextInput model={model} value={ctx} onChange={(v) => update({ ctx: v })} />}
+          {!loadFirst && <ContextInput model={model} value={ctx} flag={engine.flags.maxModelLen} onChange={(v) => update({ ctx: v })} />}
 
           <details className="field advanced" open={s.memGiB !== undefined || s.offloadGiB > 0 || s.batchedTokens !== undefined || s.overheadGiB !== undefined}>
             <summary className="field-label">{t(`Options avancées · réserve ${s.reservePct} %`, `Advanced options · reserve ${s.reservePct}%`)}</summary>
@@ -539,7 +582,11 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             </label>
             <input id="reserve" type="range" min={0} max={50} step={1} value={s.reservePct} onChange={(e) => update({ reservePct: Number(e.target.value) })} />
             <p className="hint">
-              {ov.inBudget
+              {engine.memory.reserveFromFree
+                ? t("Part de la mémoire libre, après poids et activations, que le moteur ne donne pas au KV.", "Share of the free memory, after weights and activations, that the engine does not give to the KV.")
+                : gpu.unifiedMemory
+                ? t("Marge sous la limite GPU de macOS : croissance des tampons, fragmentation. La mémoire du système est déjà déduite.", "Margin below the macOS GPU limit: buffer growth, fragmentation. System memory is already deducted.")
+                : ov.inBudget
                 ? t("Mémoire laissée hors du moteur : contexte CUDA, autres processus, fragmentation.", "Memory left outside the engine: CUDA context, other processes, fragmentation.")
                 : t("Mémoire hors de la fraction statique du moteur : activations, graphes CUDA, contexte CUDA.", "Memory outside the engine's static fraction: activations, CUDA graphs, CUDA context.")}
               {engine.flags.memoryUtilization && (
@@ -558,7 +605,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
                     ` (activation peak ${fmt.bytes(ov.activationBytes)} for ${fmt.int(ov.batchedTokens)} tokens per step, logits ${fmt.bytes(ov.samplerBytes)}, fixed ${fmt.bytes(ov.fixedBytes)})`,
                   )}
               {ov.inBudget
-                ? t(`, pris dans la fraction de ${engine.name}.`, `, taken from ${engine.name}'s fraction.`)
+                ? engine.flags.memoryUtilization
+                  ? t(`, pris dans la fraction de ${engine.name}.`, `, taken from ${engine.name}'s fraction.`)
+                  : t(", déduits avant le KV.", ", deducted before the KV cache.")
                 : t(", à couvrir par la réserve.", ", to be covered by the reserve.")}
             </p>
           </div>
@@ -568,12 +617,20 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               <NumberField value={s.memGiB}
                 placeholder={String(gpu.memoryGiB)}
                 onCommit={(memGiB: number | undefined) => update({ memGiB })} />
-              <span className="muted">{t(`Gio (${gpu.vendor === "amd" ? "amd-smi" : "nvidia-smi"} MiB ÷ 1024)`, `GiB (${gpu.vendor === "amd" ? "amd-smi" : "nvidia-smi"} MiB ÷ 1024)`)}</span>
+              <span className="muted">{t(`Gio (${memorySource} ÷ 1024)`, `GiB (${memorySource} ÷ 1024)`)}</span>
             </label>
+            {gpu.unifiedMemory && (
+              <p className="hint">
+                {t(
+                  `${gpu.unifiedMemory.totalGiB} Gio partagés avec le CPU. Limite GPU par défaut de macOS ≈ ${fmt.num(gpu.memoryGiB)} Gio ; au plus ${gpu.unifiedMemory.totalGiB - gpu.unifiedMemory.systemReserveGiB} Gio ici, le reste étant gardé pour le système.`,
+                  `${gpu.unifiedMemory.totalGiB} GiB shared with the CPU. Default macOS GPU limit ≈ ${fmt.num(gpu.memoryGiB)} GiB; at most ${gpu.unifiedMemory.totalGiB - gpu.unifiedMemory.systemReserveGiB} GiB here, the rest being kept for the system.`,
+                )}
+              </p>
+            )}
             <label className="inline-form">
               <span>{t("Tokens par étape", "Tokens per step")}</span>
               <NumberField integer value={s.batchedTokens}
-                placeholder={String(runtimeDefaults(engine, gpu, s.memGiB).maxNumBatchedTokens)}
+                placeholder={String(runtimeDefaults(engine, gpu, s.memGiB, s.kf).maxNumBatchedTokens)}
                 onCommit={(batchedTokens: number | undefined) => update({ batchedTokens })} />
               <span className="muted">{engine.flags.maxNumBatchedTokens ?? t("prefill fractionné", "chunked prefill")}</span>
             </label>
@@ -851,8 +908,8 @@ const ASSUMPTIONS: Notice[] = [
     "DP-attention + EP: attention replicated on every GPU, experts sharded, each request on a single GPU.",
   ),
   notice(
-    "Mémoire du moteur = mémoire visible − réserve. vLLM y prend aussi le pic d'activations (tokens par étape × largeur MLP estimée), les logits de l'échantillonneur et un fixe runtime ; SGLang les prend dans la réserve.",
-    "Engine memory = visible memory − reserve. vLLM also takes the activation peak (tokens per step × estimated MLP width), sampler logits and a fixed runtime amount from it; SGLang takes them from the reserve.",
+    "Mémoire du moteur = mémoire visible − réserve. vLLM y prend aussi le pic d'activations (tokens par étape × largeur MLP estimée), les logits de l'échantillonneur et un fixe runtime ; SGLang les prend dans la réserve. TensorRT-LLM applique sa réserve à ce qui reste libre après poids et activations.",
+    "Engine memory = visible memory − reserve. vLLM also takes the activation peak (tokens per step × estimated MLP width), sampler logits and a fixed runtime amount from it; SGLang takes them from the reserve. TensorRT-LLM applies its reserve to what weights and activations leave free.",
   ),
   notice(
     "La mémoire KV détermine combien de sessions peuvent résider au contexte choisi. Le moteur limite les sessions actives à maxNumSeqs par instance, ou par GPU en DP-attention. L'objectif Charge et latence du dimensionnement utilise la longueur moyenne des requêtes.",
@@ -865,6 +922,10 @@ const ASSUMPTIONS: Notice[] = [
   notice(
     "Débit : modèle au premier ordre (bande passante, MFU, latences), à calibrer avec des mesures.",
     "Throughput: first-order model (bandwidth, MFU, latencies), to be calibrated with measurements.",
+  ),
+  notice(
+    "Apple Silicon : un Mac compte pour un GPU. Sa mémoire est la limite Metal par défaut (≈ 74 % de la mémoire unifiée), et le calcul équivalent est déduit de prefills mesurés.",
+    "Apple Silicon: one Mac counts as one GPU. Its memory is the default Metal limit (≈ 74% of unified memory), and its equivalent compute is derived from measured prefills.",
   ),
   notice(
     "1 Gio = 2³⁰ octets. Mémoire GPU vue par le driver, modifiable dans les options avancées.",
@@ -883,6 +944,7 @@ const CAPABILITY_LABELS: Record<keyof EngineSpec["features"], Notice> = {
   pipelineParallel: notice("Pipeline parallel", "Pipeline parallel"),
   dpAttention: notice("DP-attention + EP", "DP-attention + EP"),
   kvOffload: notice("Offload du KV en RAM CPU", "KV offload to CPU RAM"),
+  disaggregation: notice("Prefill et décodage séparés (P/D)", "Separate prefill and decode (P/D)"),
 };
 
 function EngineCapabilities({ engine }: { engine: EngineSpec }) {

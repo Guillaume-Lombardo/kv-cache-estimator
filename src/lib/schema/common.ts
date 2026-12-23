@@ -4,6 +4,10 @@ import type { Localized } from "../i18n";
 /** Free text shown in the UI: one string for every language, or one per language. */
 export const text = z.union([z.string(), z.strictObject({ fr: z.string(), en: z.string() })]);
 
+/** GPU vendors. Apple covers the unified memory of Apple Silicon, used through Metal. */
+export const VENDORS = ["nvidia", "amd", "apple"] as const;
+export type Vendor = (typeof VENDORS)[number];
+
 /**
  * Support level for a format on a GPU or in an inference engine.
  * unverified: no source confirms or rules out support (selectable, with a warning).

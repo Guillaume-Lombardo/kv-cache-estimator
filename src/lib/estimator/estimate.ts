@@ -14,8 +14,11 @@ export function estimate(input: EstimateInput): Estimate {
 
   // --- Memory
   const gpuBytes = (input.memoryGiBOverride ?? gpu.memoryGiB) * GIB;
-  const reservePerGpuBytes = gpuBytes * (input.reservePct / 100);
   const overhead = runtimeOverhead(input, tp);
+  const reserveShare = input.reservePct / 100;
+  // Either a share of the card, or a share of what weights and overhead leave free (TensorRT-LLM).
+  const fromFree = engine.memory.reserveFromFree;
+  const reservePerGpuBytes = reserveShare * (fromFree ? Math.max(0, gpuBytes - overhead.totalBytes - weightsPerGpu) : gpuBytes);
   const usablePerGpuBytes = gpuBytes - reservePerGpuBytes - (overhead.inBudget ? overhead.totalBytes : 0);
   const freeForKvPerGpuBytes = Math.max(0, usablePerGpuBytes - weightsPerGpu);
   const fitsWeights = weightsPerGpu <= usablePerGpuBytes;
@@ -23,7 +26,7 @@ export function estimate(input: EstimateInput): Estimate {
   const sessionsPerGpu = perRequestPerGpuBytes > 0 ? Math.floor(freeForKvPerGpuBytes / perRequestPerGpuBytes) : 0;
   const schedulers = mode === "dp-ep" ? n : 1;
   const sessions = sessionsPerGpu * schedulers;
-  const schedulerLimit = runtimeDefaults(engine, gpu, input.memoryGiBOverride).maxNumSeqs * schedulers;
+  const schedulerLimit = runtimeDefaults(engine, gpu, input.memoryGiBOverride, input.kvFormat.id).maxNumSeqs * schedulers;
 
   // --- CPU offload
   const offloadTotal = engine.features.kvOffload !== false ? (input.offloadGiBPerGpu ?? 0) * GIB * n : 0;
@@ -42,7 +45,9 @@ export function estimate(input: EstimateInput): Estimate {
       overhead,
       usablePerGpuBytes,
       freeForKvPerGpuBytes,
-      freeForKvTotalBytes: Math.max(0, usablePerGpuBytes * n - (totalBytes + replicatedBytes)),
+      freeForKvTotalBytes: fromFree
+        ? Math.max(0, (gpuBytes - overhead.totalBytes) * n - (totalBytes + replicatedBytes)) * (1 - reserveShare)
+        : Math.max(0, usablePerGpuBytes * n - (totalBytes + replicatedBytes)),
       kvBudgetTotalBytes: freeForKvPerGpuBytes * n,
     },
     offload: { totalBytes: offloadTotal, parkedSessions, reloadMs },

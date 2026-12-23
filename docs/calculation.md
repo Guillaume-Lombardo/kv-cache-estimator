@@ -43,13 +43,13 @@ Reproduce with `pnpm run estimate model=mistral-5-nano gpu=h100 n=2 tp=2 eng=zml
 |---|---|
 | Model | Search by name, family or architecture keyword |
 | Context | Any length (`200k`, `1.5M`, `131072`), doubling presets from 8k to 1M, and the model's native and extended limits; extended and unsupported contexts are marked |
-| GPU | A family, then a variant. NVIDIA data center: V100, A100 (SXM 40 / 80 GB, PCIe 80 GB), H100 (SXM, NVL), H200 (SXM, NVL), GH200 (96 / 144 GB), B200 (HGX, GB200 NVL72), B300 (HGX, GB300 NVL72). AMD data center: MI300X, MI325X, MI355X. PCIe: L4, A10 / A10G, L40S, RTX PRO 6000, RTX 4090, RTX 5090 |
+| GPU | A family, then a variant. NVIDIA data center: V100, A100 (SXM 40 / 80 GB, PCIe 80 GB), H100 (SXM, NVL), H200 (SXM, NVL), GH200 (96 / 144 GB), B200 (HGX, GB200 NVL72), B300 (HGX, GB300 NVL72). AMD data center: MI300X, MI325X, MI355X. PCIe: L4, A10 / A10G, L40S, RTX PRO 6000, RTX 4090, RTX 5090. Apple Silicon: M5 Max, M5 Ultra, M5 Pro, M4 Max, M3 Ultra. Choosing a card the engine does not support switches the engine, with a notice |
 | GPU count | 1 to 8, then 16, 32, 64; 72 for NVL72 domains. 12, 24 and 48 appear only when usable (see [GPU counts](#gpu-counts)) |
 | Parallelism | TP/PP with selectable TP degree (PP = GPU count / TP), or DP-attention + EP for MoE |
-| Engine | vLLM / llm-d, SGLang or ZML / LLMD; both GPU and engine must support the format |
-| Formats | BF16, FP16, FP8, INT8, INT4, MXFP4, NVFP4 weights; BF16, FP16, FP8, NVFP4 KV |
-| Reserve | Percentage of each GPU left outside the engine: `1 − --gpu-memory-utilization` (vLLM) or `1 − --mem-fraction-static` (SGLang) |
-| Advanced | Visible memory per GPU from `nvidia-smi` / `amd-smi`, tokens per scheduling step, measured activation and runtime memory, KV offload to CPU RAM |
+| Engine | vLLM / llm-d, ZML / LLMD, SGLang, TensorRT-LLM, MLX, llama.cpp or Ollama. Choosing an engine that does not support the card switches the card, with a notice; both GPU and engine must support the format |
+| Formats | BF16, FP16, FP8, INT8, INT4, MXFP4, NVFP4 weights; BF16, FP16, FP8, NVFP4 KV; Q4_0 and Q8_0 (GGUF), MLX 4-bit and 8-bit for both. Formats unknown to both the card and the engine are hidden |
+| Reserve | Percentage of each GPU left outside the engine: `1 − --gpu-memory-utilization` (vLLM) or `1 − --mem-fraction-static` (SGLang). TensorRT-LLM: share of the memory left free by weights and buffers, `1 − --free_gpu_memory_fraction` |
+| Advanced | Visible memory per GPU from `nvidia-smi` / `amd-smi` (Mac: `iogpu.wired_limit_mb` ÷ 1024), tokens per scheduling step, measured activation and runtime memory, KV offload to CPU RAM |
 | Workload | Average prompt and output tokens, request rate, TTFT and ITL targets, price per GPU-hour (Sizing → Load and latency, also available in the load-first sidebar) |
 
 The URL stores the scenario settings for sharing. Models imported only into browser storage must also be available in the receiving browser.
@@ -79,13 +79,13 @@ Any blocking error marks the configuration invalid. The UI retains theoretical m
 
 ### Session counts in JSON exports, the API and the CLI
 
-`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The scheduler limit models `maxNumSeqs` only. A lower vLLM token budget per step (`mbt`) can further restrict decoding, so throughput may be optimistic in that case. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests.
+`results.sessions` keeps its original meaning of full-context KV residency. `results.schedulerLimit` is the instance-wide sequence limit. `results.activeSessions` is the maximum concurrent batch used for `results.decodeTokPerSecFullLoad`. The scheduler limit models `maxNumSeqs` only. A lower vLLM token budget per step (`mbt`) can further restrict decoding, so throughput may be optimistic in that case. The separate `workload.capacityPerInstance` applies the same two limits at the average resident length, which can allow more active requests. Without KV paging, it stays at the full context.
 
 For example, `pnpm run estimate eng=vllm model=qwen3-8b gpu=a100-80 n=1 ctx=1024 in=1023 out=1` gives 386 resident sessions and a scheduler limit of 256. Up to 256 sessions can decode at once. A target of 300 requires two one-GPU replicas with a combined active capacity of 512.
 
 ### Deployment plans in JSON
 
-The JSON export, API and CLI add a `sizing` object independently of the visible tab. Version 1 has `version: 1`, `objective` (`sessions` or `load`), `targetSessions` (the effective `ns` for sessions, otherwise `null`) and `rows`. The inputs for load sizing are in `scenario.workload`. The separate top-level `workload` always analyzes the selected instance shape, even in sessions mode.
+The JSON export, API and CLI add a `sizing` object independently of the visible tab. Version 1 has `version: 1`, `objective` (`sessions` or `load`), `targetSessions` (the effective `ns` for sessions, otherwise `null`), `rows` and `incompatibleGpus` (IDs of the cards of the selected group on which the engine does not run the model, absent from `rows`). The inputs for load sizing are in `scenario.workload`. The separate top-level `workload` always analyzes the selected instance shape, even in sessions mode.
 
 The additive fields `strategy` and `group` default to `cost` and `all`. The `rows` array keeps the selected strategy’s shape per card in the selected group, in cost order regardless of the browser sort. The `recommendations` object maps `cost`, `simplicity` and `headroom` to their respective winning rows, or `null` when none qualify. A different strategy can choose a different shape for the same card.
 
@@ -93,7 +93,7 @@ Each row contains `gpuId`, a localized `note` or `null`, and the best `plan` or 
 
 - `headroom` as a fraction from 0 to 1, `limitingFactor` (`capacity`, `prefill`, `ttft` or `itl`) and estimated server counts (`nodes` for the deployment and `nodesPerInstance` for one replica).
 - `gpus` = `replicas` × `gpusPerInstance`, with `mode`, `tp`, `pp`, `weightFormat` and `kvFormat` for one replica, including format fallbacks.
-- `concurrency` (required across replicas, unrounded for load) and `capacity` (replicas times the smaller of `kvCapacityPerInstance` and `schedulerLimitPerInstance`). KV capacity uses the full context for sessions and average resident length for load.
+- `concurrency` (required across replicas, unrounded for load) and `capacity` (replicas times the smaller of `kvCapacityPerInstance` and `schedulerLimitPerInstance`). KV capacity uses the full context for sessions. For load, it uses the average resident length, or the full context when the engine does not page its KV cache.
 - `ttftSeconds`, `itlMs` and `cost` for the deployment. Missing prices give `cost: null`. Otherwise cost contains `usdPerHour`, `usdPerMillionOutput` and `usdPerMillionTotal`. Sessions count only decoded tokens, so both token costs are equal.
 - `disaggregatedGpus` for a separate prefill/decode deployment of the same shape when available for load, otherwise `null`.
 
@@ -114,7 +114,7 @@ Each row contains `gpuId`, a localized `note` or `null`, and the best `plan` or 
 - Total physical free KV memory = total usable memory - physical weights, including replicas. A separate conservative budget multiplies the limiting GPU's free memory by GPU count. This budget drives session capacity and is shown when it differs from physical free memory.
 - Model plus one KV reports physical usage, including replication. Its fit verdict uses the limiting GPU; a logical sum is also shown when different.
 - Recommendations exclude blocking format, parallelism, context and capacity errors. A visible-memory override applies only to its original GPU type.
-- Launch commands use the native repository or a format-specific `checkpoints` mapping. Missing checkpoints are explicitly marked as required input.
+- Launch commands use the native repository or a format-specific `checkpoints` mapping. Missing checkpoints are explicitly marked as required input. No command is given (`command: null`) when the engine, card, model, formats or parallel layout are incompatible. A lack of memory alone does not remove it. Files that a command writes get a new name, so existing ones are never overwritten.
 - CPU offload parks queued, preempted or reusable sessions. It does not increase simultaneous decoding capacity. Reload time = per-GPU KV / CPU-to-GPU bandwidth.
 
 ### Prefill and decode
@@ -130,7 +130,7 @@ Each pass sums four times. For non-routed weights, routed experts and attention 
 
 ### Workload and limits
 
-- Workload (first order, no queueing): each request holds input + output/2 KV tokens on average, and concurrency is capped by that capacity and `maxNumSeqs`. Prefills take a share u = rate × prefill service seconds; compute-bound steps slow down by 1/(1 − u). TTFT = single-prompt prefill / (1 − u), ITL = step time at the solved concurrency, concurrency = rate × (TTFT + output × ITL) by Little's law. Replicas share the rate evenly. Costs use `priceUsdPerHour` from the catalogue (indicative on-demand prices, October 2026) or the price entered for the selected card.
+- Workload (first order, no queueing): each request holds input + output/2 KV tokens on average. When the engine does not page its KV cache (`kvPaging: false`: MLX, llama.cpp, Ollama), it reserves its full context instead. Concurrency is capped by that capacity and `maxNumSeqs`. Prefills take a share u = rate × prefill service seconds; compute-bound steps slow down by 1/(1 − u). TTFT = single-prompt prefill / (1 − u), ITL = step time at the solved concurrency, concurrency = rate × (TTFT + output × ITL) by Little's law. Replicas share the rate evenly. Costs use `priceUsdPerHour` from the catalogue (indicative on-demand prices, October 2026) or the price entered for the selected card.
 - In prefill/decode disaggregation, each instance has bandwidth B = GPUs per instance × `performance.networkGBsPerGpu` × 10⁹ bytes/s. Prefill TTFT includes one prompt's KV bytes (including replication) divided by B. The decode pool runs without prefill interference. Both pools must sustain the full KV stream of requests/s × KV bytes per prompt. It must fit within prefill replicas × B outbound and decode replicas × B inbound, in addition to the memory and latency constraints.
 - Not modelled: prefix-cache reuse, speculative decoding, LoRA adapters, vision/audio encoder activations, DeepSeek V4 compressor state, allocator fragmentation beyond the reserve, queueing before prefill, and network latency between prefill and decode pools. The report and the UI list these items.
 
@@ -148,7 +148,7 @@ Sliding-window memory savings require both `slidingWindowAttention: true` and `s
 
 `vendorFormats` restricts formats for one GPU vendor within an engine, for example AWQ/GPTQ, which vLLM does not support on ROCm.
 
-`memory` describes how the engine sizes its KV pool. With `overheadInBudget: true` (vLLM), the memory fraction also pays for the profiled activation peak, non-PyTorch memory and CUDA graphs; with `false` (SGLang), `--mem-fraction-static` covers weights and KV only, and the overhead must fit in the reserve. `runtime` gives the scheduler defaults, optionally by GPU memory (`byMemory`); vLLM uses 16384 tokens per step and 1024 sequences from 160 GiB, 8192 / 1024 from 70 GiB except A100, and 2048 / 256 otherwise. `flags` provides the launch command and options for the indicative command line.
+`memory` describes how the engine sizes its KV pool. With `overheadInBudget: true` (vLLM), the memory fraction also pays for the profiled activation peak, non-PyTorch memory and CUDA graphs; with `false` (SGLang), `--mem-fraction-static` covers weights and KV only, and the overhead must fit in the reserve. `runtime` gives the scheduler defaults, optionally by GPU memory (`byMemory`); vLLM uses 16384 tokens per step and 1024 sequences from 160 GiB, 8192 / 1024 from 70 GiB except A100, and 2048 / 256 otherwise. `reserveFromFree: true` (TensorRT-LLM) applies the reserve to the memory left after weights and overhead instead of the whole card. `flags` provides the launch command and options for the indicative command line.
 
 ### SGLang
 
@@ -167,6 +167,35 @@ Server capabilities (PagedAttention, continuous batching, tensor parallelism and
 
 Pool preallocation, PP, DP-attention and offload remain unverified in this profile.
 
+### TensorRT-LLM
+
+NVIDIA only. The profile follows `trtllm-serve` 1.3.0 with the PyTorch backend: [supported hardware](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/docs/source/supported-hardware.md), [quantization matrix](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/docs/source/features/quantization.md) and [memory accounting](https://github.com/NVIDIA/TensorRT-LLM/blob/v1.3.0/tensorrt_llm/_torch/pyexecutor/_util.py).
+
+- KV budget = `--free_gpu_memory_fraction` × (visible memory − weights − activations − fixed memory). The same 10% reserve therefore leaves more KV memory than in vLLM.
+- Formats follow the matrix by architecture: no FP8 weights on Ampere (FP8 KV cache remains available there), NVFP4 on Blackwell only, no AWQ/GPTQ on sm120. V100 is refused. Cards of a supported architecture that are missing from the official list are unverified.
+- DeepSeek V4 and Kimi K3, variants included, run on Blackwell only. Other cards raise a blocking error and are left out of sizing.
+- Chunked prefill is assumed. It is off by default, so the suggested command turns it on in a `trtllm.yaml` written to a new directory, along with attention DP and the host cache, which have no command-line option.
+- The 0.5 GiB of fixed memory and 1 GiB of CUDA graphs per GPU are assumptions. Compare them with the startup log.
+
+### Apple Silicon and MLX
+
+MLX runs on Apple Silicon only. The profile follows [`mlx_lm.server`](https://github.com/ml-explore/mlx-lm/blob/v0.32.2/mlx_lm/SERVER.md) 0.32.2. Its authors do not recommend it for production.
+
+**Memory.** CPU and GPU share the memory. A Mac counts as one GPU whose visible memory is the default Metal limit, taken as 74% of physical memory. That ratio is `recommendedMaxWorkingSetSize` measured on a single 24 GB M2 with macOS 27.3 and extended to the other sizes, because Apple documents none. The rest is left to macOS, applications and the CPU. A higher value entered as visible memory raises a warning with the `iogpu.wired_limit_mb` setting it needs, and an error when less than 8 GiB would remain for the system. The reserve is a margin below the limit.
+
+**KV cache.** Caches are contiguous and there is no paging or admission control: each request counts its full context, including in the load analysis. No option limits the context, so exceeding the calculated capacity can make the process swap or fail. Quantized KV (4.5 or 8.5 bits per element with group scales) turns batching off, uses 512-token prefill steps and adds the attention score matrix of one layer (step × context × heads × 2 bytes) to the activations. It is refused for sliding-window models.
+
+**Throughput.** Bandwidth comes from Apple's specifications. Apple publishes no TFLOPS: the catalogue value is the equivalent that reproduces, at the estimator's prefill efficiency, the LLaMA 7B F16 prefills [reported by llama.cpp users](https://github.com/ggml-org/llama.cpp/discussions/4167). The 32-core M5 Max and 64-core M5 Ultra are scaled by core count. Treat prefill times as an order of magnitude; they ignore thermal throttling and MLX's own kernels.
+
+There is no hourly price, so a Mac never wins the cost strategy unless you enter one. Several Macs working together are not modelled.
+
+### llama.cpp and Ollama
+
+Both run GGUF models on NVIDIA, AMD and Apple Silicon, with the model fully on GPU. Layer splitting is modelled as pipeline parallelism, and each slot reserves its full context. Q4_0 and Q8_0 store one 16-bit scale per block of 32 values (4.5 and 8.5 bits). Quantized KV requires Flash Attention, which some models or backends refuse.
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/v1.2.0/tools/server/README.md) 1.2.0: up to four slots and a 512-token microbatch. The suggested command starts one slot.
+- [Ollama](https://github.com/ollama/ollama/blob/v0.40.25/docs/faq.mdx) 0.40.25: one request at a time, its documented default (`OLLAMA_NUM_PARALLEL`). Its KV types are `f16`, `q8_0` and `q4_0`. When memory runs short, it places layers on the CPU instead of failing and throughput collapses, so check `ollama ps`. Its separate MLX runner is not covered. Confidence is low.
+
 ## Unified sizing and entry paths
 
 The default entry path starts from hardware. `start=load` is URL-serializable and opens Sizing immediately, placing the shared workload fields and context in the left column, with hardware settings collapsed. The card table comes before the current-instance and aggregated/P/D analysis in this path. Applying a card configures **one instance**, returns to hardware mode and displays a notice; replicas remain a deployment plan, not the instance's GPU count. The URL parameter `tab` selects `detail`, `perf`, `sizing`, `compare` or `import` and takes precedence over the saved tab. Legacy URL/saved tabs `workload` and `sizing` both open Sizing. `obj=sessions` selects the full-context sessions objective, and `ns` sets its target (default 32); `obj=load` is the default. Default view values are omitted from shared URLs when unspecified; an explicitly selected tab is always kept, even `detail` or the default `sizing` tab for the load entry path, to override the recipient’s browser preference. Existing workload URL parameters and JSON report fields are preserved.
@@ -177,7 +206,7 @@ For full-context sessions, TTFT is the idle prefill time for a whole context. IT
 
 ### Recommendation strategies
 
-Strategies compare aggregated deployments in the selected group. They use the minimum replicas for each feasible layout, keep supported formats and flag fallbacks. P/D counts are informational. The selected instance’s confidence and sensitivity ranges do not enter the ranking.
+Strategies compare aggregated deployments in the selected group, on the cards the engine supports. They use the minimum replicas for each feasible layout, keep supported formats and flag fallbacks. P/D counts are informational. The selected instance’s confidence and sensitivity ranges do not enter the ranking.
 
 - **Cost** minimizes GPUs across all replicas times [price per GPU-hour](catalogue.md). Cards with missing prices still have a minimum-GPU row but cannot win cost. If none are priced, there is no cost winner.
 - **Simplicity (fewest servers)** minimizes servers across the deployment. A server fits `floor(maxGpusPerNode / gpusPerInstance)` whole local replicas. Larger instances each get `ceil(gpusPerInstance / maxGpusPerNode)` dedicated servers. This assumes free placement and ignores availability and other tenants. At equal server counts, prefer each replica to fit on one node, then avoid PP and DP-attention + EP, then minimize total GPUs and finally replica count. This criterion measures fleet size. It can favor a distributed pipeline over independent instances when that saves a server. For example, with `model=qwen2.5-72b&ctx=32768&obj=sessions&ns=500&group=pcie`, a TP4×PP16 pipeline fits on eight servers. Ten independent TP8 replicas would use ten servers but avoid inter-node pipeline traffic.

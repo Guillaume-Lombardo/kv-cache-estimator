@@ -6,7 +6,7 @@ import { gpuSchema } from "./schema/gpu";
 import { modelSchema } from "./schema/model";
 
 export type { Capability } from "./schema/engine";
-export { SUPPORT_LEVELS, type Support, type SupportLevel } from "./schema/common";
+export { SUPPORT_LEVELS, VENDORS, type Support, type SupportLevel, type Vendor } from "./schema/common";
 export { GPU_SEGMENTS, type GpuSegment } from "./schema/gpu";
 export { modelSchema, type LayerGroup } from "./schema/model";
 
@@ -82,20 +82,34 @@ export const configSchema = z
     cfg.gpus.forEach((g, i) => {
       checkFormats(g.weightFormats, wf, ["gpus", i, "weightFormats"], "format de poids");
       checkFormats(g.kvCacheFormats, kf, ["gpus", i, "kvCacheFormats"], "format KV");
+      const u = g.unifiedMemory;
+      if (u && g.memoryGiB > u.totalGiB - u.systemReserveGiB)
+        ctx.addIssue({ code: "custom", path: ["gpus", i, "memoryGiB"], message: "memoryGiB dépasse la mémoire unifiée moins la réserve système" });
     });
-    cfg.engines.forEach((e, i) => {
-      for (const [k, v] of Object.entries(e.weightFormats))
+    const checkMemoryFormats = (map: Record<string, { memoryFormat?: string }>, path: (string | number)[]) => {
+      for (const [k, v] of Object.entries(map))
         if (v.memoryFormat && !wf.has(v.memoryFormat))
-          ctx.addIssue({ code: "custom", path: ["engines", i, "weightFormats", k, "memoryFormat"], message: `format inconnu : ${v.memoryFormat}` });
+          ctx.addIssue({ code: "custom", path: [...path, k, "memoryFormat"], message: `format inconnu : ${v.memoryFormat}` });
+    };
+    cfg.engines.forEach((e, i) => {
+      checkMemoryFormats(e.weightFormats, ["engines", i, "weightFormats"]);
       for (const k of Object.keys(e.featureNotes))
         if (!(k in e.features)) ctx.addIssue({ code: "custom", path: ["engines", i, "featureNotes", k], message: `capacité inconnue : ${k}` });
       checkFormats(e.weightFormats, wf, ["engines", i, "weightFormats"], "format de poids");
       checkFormats(e.kvCacheFormats, kf, ["engines", i, "kvCacheFormats"], "format KV");
       checkFormats(e.gpus, gpuIds, ["engines", i, "gpus"], "GPU");
-      for (const [v, m] of Object.entries(e.vendorFormats)) {
-        checkFormats(m.weightFormats, wf, ["engines", i, "vendorFormats", v, "weightFormats"], "format de poids");
-        checkFormats(m.kvCacheFormats, kf, ["engines", i, "vendorFormats", v, "kvCacheFormats"], "format KV");
-      }
+      checkFormats(e.gpuFormats, gpuIds, ["engines", i, "gpuFormats"], "GPU");
+      for (const key of ["vendorFormats", "gpuFormats"] as const)
+        for (const [v, m] of Object.entries(e[key])) {
+          checkFormats(m.weightFormats, wf, ["engines", i, key, v, "weightFormats"], "format de poids");
+          checkMemoryFormats(m.weightFormats, ["engines", i, key, v, "weightFormats"]);
+          checkFormats(m.kvCacheFormats, kf, ["engines", i, key, v, "kvCacheFormats"], "format KV");
+        }
+      checkFormats(e.runtime.byKvFormat, kf, ["engines", i, "runtime", "byKvFormat"], "format KV");
+      checkFormats(Object.fromEntries(e.memory.scoreMatrixKvFormats.map((f) => [f, 1])), kf, ["engines", i, "memory", "scoreMatrixKvFormats"], "format KV");
+      checkFormats(Object.fromEntries(e.slidingWindowExcludedKvFormats.map((f) => [f, 1])), kf, ["engines", i, "slidingWindowExcludedKvFormats"], "format KV");
+      if (e.memory.reserveFromFree && !e.memory.overheadInBudget)
+        ctx.addIssue({ code: "custom", path: ["engines", i, "memory", "reserveFromFree"], message: "reserveFromFree exige overheadInBudget: true" });
       for (const [k, tier] of e.runtime.byMemory.entries())
         checkFormats(Object.fromEntries(tier.exceptGpus.map((g) => [g, 1])), gpuIds, ["engines", i, "runtime", "byMemory", k, "exceptGpus"], "GPU");
     });
