@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { parseConfigFile } from "./load-config";
 import { collectIssues, CONTEXT_STEPS, estimate, GIB, kvSupport, memoryFormatFor, weightSupport, type EstimateInput } from "./calc";
-import { estimatePerf } from "./perf";
+import { estimatePerf, prefillFlops } from "./perf";
 import { defaultTp, gpuCountOptions, maxContextFor, pickKvFormat, pickWeightFormat, sizeForTarget } from "./planning";
 import { launchCommand } from "./scenario";
 import type { AppConfig } from "./config-schema";
@@ -372,6 +372,46 @@ describe("free memory accounting", async () => {
 
 describe("performance", async () => {
   const cfg = await load();
+  it.each([8191, 8192, 8193, 65536])("Scout prefill at %i tokens keeps the causal ramp in its 36 sliding layers", (ctx) => {
+    const i = input(cfg, { model: "llama-4-scout" });
+    const full = ctx ** 2 / 2;
+    const sliding = full - Math.max(0, ctx - 8192) ** 2 / 2;
+    expect(prefillFlops(i, ctx)).toBe(2 * 17e9 * ctx + 4 * 40 * 128 * (36 * sliding + 12 * full));
+  });
+
+  it.each([
+    { mode: "tp-pp", tp: 4 },
+    { mode: "tp-pp", tp: 2 },
+    { mode: "dp-ep", tp: 1 },
+  ] as const)("Scout $mode TP=$tp reads and computes only the window even when expired pages remain allocated", ({ mode, tp }) => {
+    const i = input(cfg, { model: "llama-4-scout", gpuCount: 4, mode, tp, contextTokens: 65536 });
+    const capped = estimate(i);
+    const expected = estimatePerf(i, capped, cfg.performance);
+    expect(expected.single.bound).toBe("memory");
+    expect(expected.at(1, 0.9999).bound).toBe("compute");
+    for (const slidingWindowFreesBlocks of [false, "unverified"] as const) {
+      const retained = { ...i, engine: { ...i.engine, features: { ...i.engine.features, slidingWindowFreesBlocks } } };
+      const est = estimate(retained);
+      expect(est.kv.perRequestBytes).toBe(48 * 8 * 256 * 2 * 65536);
+      expect(est.kv.perRequestPerGpuBytes).toBeGreaterThan(capped.kv.perRequestPerGpuBytes);
+      const perf = estimatePerf(retained, est, cfg.performance);
+      expect(perf.single.stepMs).toBeCloseTo(expected.single.stepMs, 9);
+      expect(perf.at(1, 0.9999).stepMs).toBeCloseTo(expected.at(1, 0.9999).stepMs, 9);
+      expect(perf.prefillSeconds).toBe(expected.prefillSeconds);
+    }
+  });
+
+  it.each([false, "unverified"] as const)("uses full attention when window support is %s", (slidingWindowAttention) => {
+    const i = input(cfg, { model: "llama-4-scout", contextTokens: 65536 });
+    const fallback = { ...i, engine: { ...i.engine, features: { ...i.engine.features, slidingWindowAttention } } };
+    const full = { ...i, model: { ...i.model, layers: [{ kind: "full" as const, count: 48, kvHeads: 8, headDim: 128 }] } };
+    const expected = estimatePerf(full, estimate(full), cfg.performance);
+    const perf = estimatePerf(fallback, estimate(fallback), cfg.performance);
+    expect(perf.prefillSeconds).toBe(expected.prefillSeconds);
+    expect(perf.single.stepMs).toBe(expected.single.stepMs);
+    expect(perf.at(1, 0.9999).stepMs).toBe(expected.at(1, 0.9999).stepMs);
+  });
+
   it("memory-bound decoding: ~ bandwidth / bytes read", () => {
     const i = input(cfg, { wf: "fp8", contextTokens: 8192 });
     const e = estimate(i);
