@@ -11,6 +11,7 @@
     "test": "vitest run",
     "check-config": "tsx scripts/check-config.ts",
     "import-model": "tsx scripts/import-model.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
     "estimate": "tsx scripts/estimate.ts"
   },
   "dependencies": {

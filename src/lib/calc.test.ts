@@ -600,9 +600,15 @@ describe("planning", async () => {
 
 describe("full sweep", async () => {
   const cfg = await load();
-  it("no NaN or exception over models × GPUs × contexts × sizes × modes", () => {
-    let n = 0;
-    for (const m of cfg.models)
+  it("has models and GPUs to sweep", () => {
+    expect(cfg.models.length).toBeGreaterThan(0);
+    expect(cfg.gpus.length).toBeGreaterThan(0);
+  });
+
+  it.each(cfg.models)(
+    "$id: no NaN or exception over GPUs × contexts × sizes × modes",
+    (m) => {
+      let n = 0;
       for (const g of cfg.gpus)
         for (const ctx of [CONTEXT_STEPS[0], CONTEXT_STEPS[4], CONTEXT_STEPS[7]])
           for (const count of [1, 3, 8, 16])
@@ -620,6 +626,7 @@ describe("full sweep", async () => {
                 expect(Number.isFinite(v)).toBe(true);
               n++;
             }
-    expect(n).toBe(cfg.models.length * cfg.gpus.length * 3 * 4 * 2);
-  });
+      expect(n).toBe(cfg.gpus.length * 3 * 4 * 2);
+    },
+  );
 });

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "dense-prefillMs",
+    "scenario": {"model": "qwen3-8b", "gpu": "h200", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "prefillMs", "batch": 1}
+  },
+  {
+    "id": "dense-decodeStepMs",
+    "scenario": {"model": "qwen3-8b", "gpu": "h200", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "decodeStepMs", "batch": 4}
+  },
+  {
+    "id": "moe-prefillMs",
+    "scenario": {"model": "qwen3-30b-a3b-2507", "gpu": "h200", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "prefillMs", "batch": 1}
+  },
+  {
+    "id": "moe-decodeStepMs",
+    "scenario": {"model": "qwen3-30b-a3b-2507", "gpu": "h200", "n": 1, "tp": 1, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "decodeStepMs", "batch": 4}
+  },
+  {
+    "id": "mla-prefillMs",
+    "scenario": {"model": "deepseek-v3.2", "gpu": "h200", "n": 8, "tp": 8, "eng": "vllm", "w": "fp8", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "prefillMs", "batch": 1}
+  },
+  {
+    "id": "mla-decodeStepMs",
+    "scenario": {"model": "deepseek-v3.2", "gpu": "h200", "n": 8, "tp": 8, "eng": "vllm", "w": "fp8", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "decodeStepMs", "batch": 4}
+  },
+  {
+    "id": "hybrid-prefillMs",
+    "scenario": {"model": "qwen3-next-80b", "gpu": "h200", "n": 2, "tp": 2, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "prefillMs", "batch": 1}
+  },
+  {
+    "id": "hybrid-decodeStepMs",
+    "scenario": {"model": "qwen3-next-80b", "gpu": "h200", "n": 2, "tp": 2, "eng": "vllm", "w": "bf16", "kv": "bf16", "ctx": 4096, "mbt": 8192, "r": 10},
+    "point": {"metric": "decodeStepMs", "batch": 4}
+  }
+]
