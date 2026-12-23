@@ -6,6 +6,13 @@ import { buildImportPreview } from "./import-preview";
 const raw = readFileSync(path.join(__dirname, "../../config/upstream/Qwen__Qwen3-8B.json"), "utf8");
 
 describe("submitted import preview", () => {
+  it("skips occupied import suffixes in both languages", () => {
+    const ids = new Set(["qwen3-8b", "qwen3-8b-import", "qwen3-8b-import-2"]);
+    const preview = buildImportPreview(raw, {}, ids);
+    expect(preview.en.result!.model.id).toBe("qwen3-8b-import-3");
+    expect(preview.fr.result!.model.id).toBe("qwen3-8b-import-3");
+  });
+
   it("switches warning language without changing the imported model", () => {
     const preview = buildImportPreview(raw, {}, new Set(["qwen3-8b"]));
     expect(preview.fr.result!.warnings.join(" ")).toContain("Pas d'extension RoPE");

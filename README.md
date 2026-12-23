@@ -123,7 +123,7 @@ In the interface, pick a family in one of these groups, then a variant (memory s
 
 **Formats:** BF16, FP16, FP8, INT8, INT4, MXFP4 and NVFP4 weights; BF16, FP16, FP8 and NVFP4 KV cache. A format needs both the GPU and the engine; limited or unverified ones carry a warning.
 
-**Models:** 107 open-weight models from Mistral, Qwen, DeepSeek, Kimi, GLM, MiMo, Gemma, Llama, NVIDIA and more. Add one from Hugging Face in the UI, or with `pnpm run import-model --hf org/name --append`. Set `HF_TOKEN` for gated repositories.
+**Models:** 107 open-weight models from Mistral, Qwen, DeepSeek, Kimi, GLM, MiMo, Gemma, Llama, NVIDIA and more. Add one from Hugging Face in the UI, or with `pnpm run import-model --hf org/name --append`. The web importer is anonymous. For gated or private repositories, set `HF_TOKEN` for the CLI only.
 
 Everything lives in `config/estimator.yaml`, read at startup. Point `KV_ESTIMATOR_CONFIG` at another YAML or JSON file to replace it without rebuilding. Run `pnpm run check-config` to validate a file. Schema and import details are in [docs/catalogue.md](docs/catalogue.md).
 
