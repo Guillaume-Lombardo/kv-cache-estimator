@@ -31,12 +31,20 @@ export function NumberField(props: Props) {
         required={!optional} min={integer ? 1 : 0} max={max} step={integer ? 1 : "any"}
         value={draft ?? value ?? ""} placeholder={placeholder}
         aria-invalid={invalid && draft !== null} aria-describedby={invalid ? message : undefined}
-        onChange={(e) => {
+        onInput={(e) => {
           const field = e.currentTarget;
           setDraft(field.value);
           setInvalid(!field.validity.valid || (!props.allowZero && field.valueAsNumber === 0));
         }}
         onBlur={(e) => {
+          // A partial number such as "1e" has value "" but still displays text.
+          // Reset the native editor even when React sees no change in value.
+          if (e.currentTarget.validity.badInput) {
+            e.currentTarget.value = String(value ?? "");
+            setDraft(null);
+            setInvalid(true);
+            return;
+          }
           if (draft === null) return;
           setDraft(null);
           if (invalid) return;
@@ -46,6 +54,7 @@ export function NumberField(props: Props) {
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
+            e.currentTarget.value = String(value ?? "");
             setDraft(null);
             setInvalid(false);
           }

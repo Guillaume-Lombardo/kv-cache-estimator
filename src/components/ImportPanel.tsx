@@ -211,7 +211,7 @@ export function ImportPanel({
             </button>
           </div>
           {existingIds.has(result.model.id) && <div className="row-gap">
-            <span role="status">{t("Modèle ajouté et sélectionné.", "Model added and selected.")}</span>
+            <span role="status">{t("Modèle ajouté.", "Model added.")}</span>
             <button type="button" className="btn primary" onClick={onResume}>{t("Voir les résultats", "View results")}</button>
           </div>}
           <pre className="yaml">{yaml}</pre>
