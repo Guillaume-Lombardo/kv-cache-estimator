@@ -233,7 +233,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     writeStorage(STORAGE.pinned, next);
   };
   const addImported = (source: ModelSource) => {
-    if (models.some((m) => m.id === source.id)) return;
+    // Another tab may have saved a model since this preview was created.
+    const saved = readStorage(STORAGE.imported, imported);
+    if (JSON.stringify(saved) !== JSON.stringify(imported) || models.some((m) => m.id === source.id)) return false;
     const next = [...imported, { ...source, family: source.family || IMPORTED_FAMILY }];
     setImported(next);
     writeStorage(STORAGE.imported, next);
@@ -243,6 +245,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     const n = adjustCount(m, gpu, engine, msgs);
     setNotices(msgs);
     setS({ ...s, modelId: m.id, wf: nextWf, mode: s.mode === "dp-ep" && !dpAllowed(m, engine) ? "tp-pp" : s.mode, gpuCount: n, tp: defaultTp(m, gpu, n) });
+    return true;
   };
   const clearImported = () => {
     setImported([]);

@@ -67,7 +67,7 @@ pnpm run import-model path/config.json --append
 pnpm run import-model config.json --source org/repo --params 235 --active 22 --id my-model
 ```
 
-Without `--append`, the command prints YAML. With `--append`, it validates both the original catalogue and the proposed YAML or JSON before replacing the file atomically. The directory must be writable. Duplicate IDs leave the catalogue untouched. Use `--id` to choose another ID. With `--hf org/name --revision main`, the entry records the commit SHA returned by the Hub.
+Without `--append`, the command prints YAML. With `--append`, it validates both the original catalogue and the proposed YAML or JSON before replacing the file atomically. The directory must be writable and the CLI must be able to preserve the file owner, group and permissions. If an import is interrupted, check that no other import is running before removing a leftover `<catalogue>.import.tmp`. Duplicate IDs leave the catalogue untouched. Use `--id` to choose another ID. With `--hf org/name --revision main`, the entry records the commit SHA returned by the Hub.
 
 The web importer (`/api/hf-model?repo=org/name`) now fetches public repositories anonymously, even if the server has `HF_TOKEN` set. Remove that variable from the server. For gated or private repositories, set `HF_TOKEN` in the CLI environment and run `pnpm run import-model --hf org/name` locally. You can also paste or upload JSON directly in the browser. Repeated conversions use the first available ID (`-import`, `-import-2`, …) so saved imports stay available in that browser.
 

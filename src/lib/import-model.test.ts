@@ -37,6 +37,13 @@ describe("import-model --append", () => {
     expect(parse(run.text)).toEqual({ ...catalogue, models: [models[0], expect.objectContaining({ id: "qwen3-8b" })] });
   });
 
+  it("keeps Unicode line separators and spaces inside an unindented model name", () => {
+    const name = "Model\u2028  variant";
+    const run = append(stringify(catalogue, { indentSeq: false }), ["--name", name]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(parse(run.text).models.at(-1).name).toBe(name);
+  });
+
   it("preserves a flow sequence with a trailing comma and comment", () => {
     const source = `models: [${JSON.stringify(models[0])}, ] # models\n${stringify({ ...sections, defaults: {} })}`;
     const run = append(source, []);

@@ -22,7 +22,7 @@ export function ImportPanel({
 }: {
   existingIds: Set<string>;
   imported: ModelSpec[];
-  onAdd: (m: ModelSource) => void;
+  onAdd: (m: ModelSource) => boolean;
   onClear: () => void;
 }) {
   const { lang, t, fmt } = usePrefs();
@@ -84,7 +84,12 @@ export function ImportPanel({
       setValidationError(z.prettifyError(parsed.error));
       return;
     }
-    onAdd(parsed.data);
+    if (!onAdd(parsed.data)) {
+      setValidationError(t(
+        "La liste des modèles a changé. Rechargez la page avant de réessayer l’import.",
+        "The model list has changed. Reload the page before trying the import again.",
+      ));
+    }
   };
 
   return (

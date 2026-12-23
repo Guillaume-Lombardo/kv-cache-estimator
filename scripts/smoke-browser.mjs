@@ -92,7 +92,12 @@ try {
 
   // Import two variants of the same catalogue model. An old preview must never overwrite either one.
   await page.goto(`${origin}${basePath}/?tab=import`, { waitUntil: "networkidle" });
-  await page.locator(".import-grid textarea").fill(await readFile(new URL("../config/upstream/Qwen__Qwen3-8B.json", import.meta.url), "utf8"));
+  const input = await readFile(new URL("../config/upstream/Qwen__Qwen3-8B.json", import.meta.url), "utf8");
+  const stale = await context.newPage();
+  await stale.goto(page.url(), { waitUntil: "networkidle" });
+  await stale.locator(".import-grid textarea").fill(input);
+  await stale.getByRole("button", { name: "Convertir" }).click();
+  await page.locator(".import-grid textarea").fill(input);
   const useModel = page.getByRole("button", { name: "Utiliser dans l'estimateur" });
   for (const params of ["9", "10"]) {
     await page.getByLabel("Paramètres totaux (B)").fill(params);
@@ -100,6 +105,9 @@ try {
     await useModel.click();
     assert.equal(await useModel.isDisabled(), true);
   }
+  await stale.getByRole("button", { name: "Utiliser dans l'estimateur" }).click();
+  await stale.getByText(/Rechargez la page/).waitFor();
+  await stale.close();
   await page.reload({ waitUntil: "networkidle" });
   assert.equal(new URL(page.url()).searchParams.get("model"), "qwen3-8b-import-2");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kv-estimator:imported")));

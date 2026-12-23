@@ -18,7 +18,7 @@ function insertYaml(doc: Document, text: string, model: ModelInput): string {
   const [start, end] = models.range;
   const indent = text.slice(text.lastIndexOf("\n", start) + 1, start);
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  const entry = modelToYaml(model).replace(/^  /gm, indent).replaceAll("\n", newline);
+  const entry = modelToYaml(model, indent).replaceAll("\n", newline);
   return text.slice(0, end) + (text[end - 1] === "\n" ? "" : newline) + entry + text.slice(end);
 }
 

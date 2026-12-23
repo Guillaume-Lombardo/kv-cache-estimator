@@ -642,7 +642,7 @@ export function convertHfConfig(input: unknown, opts: ImportOptions = {}): Impor
 }
 
 /** Serialize a model entry for insertion under `models:` (compact layer formatting). */
-export function modelToYaml(model: ModelInput): string {
+export function modelToYaml(model: ModelInput, indent = "  "): string {
   const doc = new Document([model]);
   const seq = doc.contents;
   if (isSeq(seq)) {
@@ -663,7 +663,7 @@ export function modelToYaml(model: ModelInput): string {
   return doc
     .toString({ lineWidth: 0 })
     .split("\n")
-    .map((l) => (l ? `  ${l}` : l))
+    .map((l) => (l ? indent + l : l))
     .join("\n");
 }
 
