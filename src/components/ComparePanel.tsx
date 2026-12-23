@@ -63,6 +63,10 @@ export function ComparePanel({
           )}
         </p>
       )}
+      <p className="hint" role="status">
+        {pinned.length === 6 ? t("Limite atteinte. Retirez un scénario pour en épingler un autre.", "Limit reached. Remove a scenario to pin another.")
+          : pinned.length > 0 && t("Modifiez les paramètres pour comparer avec les scénarios épinglés. Charger rétablit un scénario.", "Edit settings to compare against your pins. Load restores a scenario.")}
+      </p>
       <div className="compare-options">
         <label>
           <input type="checkbox" checked={hideIdentical} onChange={(e) => setHideIdentical(e.target.checked)} />
@@ -84,7 +88,8 @@ export function ComparePanel({
                   ) : (
                     <span className="col-actions">
                       #{fmt.int(i)}
-                      <button type="button" className="link" onClick={() => onLoad(d.scenario)}>
+                      {!d.input && t(" Indisponible · vérifiez le modèle et le matériel", " Unavailable · check model and hardware")}
+                      <button type="button" className="link" disabled={!d.input} aria-label={t(`Charger le scénario ${i}`, `Load scenario ${i}`)} onClick={() => onLoad(d.scenario)}>
                         {t("charger", "load")}
                       </button>
                       <button type="button" className="link" onClick={() => onRemove(i - 1)} aria-label={t(`Retirer le scénario ${fmt.int(i)}`, `Remove scenario ${fmt.int(i)}`)}>

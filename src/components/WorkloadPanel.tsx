@@ -5,6 +5,7 @@ import type { EstimateInput } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
 import type { Workload } from "@/lib/scenario";
 import { analyzeWorkload, type Cost, type Infeasible } from "@/lib/workload";
+import { NumberField } from "./NumberField";
 import { usePrefs } from "./Prefs";
 
 const INFEASIBLE: Record<Infeasible, { fr: string; en: string }> = {
@@ -27,51 +28,29 @@ const INFEASIBLE: Record<Infeasible, { fr: string; en: string }> = {
   },
 };
 
-export interface WorkloadFieldsProps {
-  input: EstimateInput;
+interface WorkloadFieldsProps {
   workload: Workload;
-  priceUsd?: number;
-  onChange: (w: Workload, priceUsd: number | undefined) => void;
+  onChange: (w: Workload) => void;
 }
 
-export function WorkloadFields({ input, workload, priceUsd, onChange }: WorkloadFieldsProps) {
+export function WorkloadFields({ workload, onChange }: WorkloadFieldsProps) {
   const { t } = usePrefs();
-  const num = (key: keyof Workload, label: string, unit: string, step = 1) => (
+  const num = (key: keyof Workload, label: string, unit: string) => (
     <label>
       {label}
-      <input
-        type="number"
-        min={0}
-        step={step}
-        value={workload[key]}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          if (v > 0) onChange({ ...workload, [key]: key === "inputTokens" || key === "outputTokens" ? Math.round(v) : v }, priceUsd);
-        }}
-      />
+      <NumberField value={workload[key]} integer={key === "inputTokens" || key === "outputTokens"}
+        onCommit={(v: number) => onChange({ ...workload, [key]: v })} />
       <span className="muted">{unit}</span>
     </label>
   );
   return (
-      <div className="workload-form">
-        {num("inputTokens", t("Prompt moyen", "Average prompt"), "tokens", 100)}
-        {num("outputTokens", t("Sortie moyenne", "Average output"), "tokens", 50)}
-        {num("requestsPerSec", t("Débit de requêtes", "Request rate"), t("req/s", "req/s"), 0.5)}
-        {num("ttftSeconds", t("TTFT cible", "TTFT target"), t("s (premier token)", "s (first token)"), 0.1)}
-        {num("itlMs", t("ITL cible", "ITL target"), t("ms entre tokens", "ms between tokens"), 5)}
-        <label>
-          {t("Prix par GPU", "Price per GPU")}
-          <input
-            type="number"
-            min={0}
-            step={0.1}
-            value={priceUsd ?? ""}
-            placeholder={input.gpu.priceUsdPerHour ? String(input.gpu.priceUsdPerHour) : "—"}
-            onChange={(e) => onChange(workload, Number(e.target.value) > 0 ? Number(e.target.value) : undefined)}
-          />
-          <span className="muted">{t(`USD/h (${input.gpu.name})`, `USD/h (${input.gpu.name})`)}</span>
-        </label>
-      </div>
+      <>
+        {num("inputTokens", t("Prompt moyen", "Average prompt"), "tokens")}
+        {num("outputTokens", t("Sortie moyenne", "Average output"), "tokens")}
+        {num("requestsPerSec", t("Débit de requêtes", "Request rate"), "req/s")}
+        {num("ttftSeconds", t("TTFT cible", "TTFT target"), t("s (premier token)", "s (first token)"))}
+        {num("itlMs", t("ITL cible", "ITL target"), t("ms entre tokens", "ms between tokens"))}
+      </>
   );
 }
 
@@ -80,15 +59,11 @@ export function WorkloadPanel({
   input,
   workload,
   priceUsd,
-  onChange,
-  hideFields = false,
 }: {
   config: AppConfig;
   input: EstimateInput;
   workload: Workload;
   priceUsd?: number;
-  onChange: (w: Workload, priceUsd: number | undefined) => void;
-  hideFields?: boolean;
 }) {
   const { lang, t, fmt } = usePrefs();
   const price = priceUsd ?? input.gpu.priceUsdPerHour;
@@ -104,8 +79,6 @@ export function WorkloadPanel({
 
   return (
     <div>
-      {!hideFields && <WorkloadFields input={input} workload={workload} priceUsd={priceUsd} onChange={onChange} />}
-
       <h3>
         {t("Instance actuelle", "Current instance")} ({n} × {input.gpu.name}
         {n > 1 ? `, ${parallel(input.mode, n, input.tp)}` : ""})

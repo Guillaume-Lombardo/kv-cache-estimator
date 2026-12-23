@@ -30,6 +30,8 @@ export function ChipGroup({
   className?: string;
 }) {
   const { t } = usePrefs();
+  const enabled = options.filter((o) => o.level !== "unsupported");
+  const selected = enabled.find((o) => o.id === value) ?? enabled[0];
   return (
     <div className={`chips ${className}`} role="radiogroup" aria-label={label}>
       {options.map((o) => {
@@ -51,7 +53,16 @@ export function ChipGroup({
             type="button"
             role="radio"
             aria-checked={checked}
-            aria-disabled={disabled}
+            disabled={disabled}
+            tabIndex={o === selected ? 0 : -1}
+            onKeyDown={(e) => {
+              const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+              if (!delta) return;
+              e.preventDefault();
+              const index = (enabled.indexOf(o) + delta + enabled.length) % enabled.length;
+              e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button:enabled")[index]?.focus();
+              onChange(enabled[index].id);
+            }}
             className={cls}
             title={o.title}
             onClick={() => !disabled && onChange(o.id)}

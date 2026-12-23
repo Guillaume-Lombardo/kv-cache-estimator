@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 const [origin, screenshots] = process.argv.slice(2);
 if (!origin) throw new Error("Usage: node scripts/check-form-layout.mjs ORIGIN [SCREENSHOT_DIRECTORY]");
 if (screenshots) await mkdir(screenshots, { recursive: true });
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch(process.env.KV_SMOKE_BROWSER_PATH ? { executablePath: process.env.KV_SMOKE_BROWSER_PATH } : { channel: "chrome" });
 const failures = [];
 try {
   for (const width of [1440, 390]) for (const lang of ["fr", "en"]) for (const theme of ["light", "dark"]) {

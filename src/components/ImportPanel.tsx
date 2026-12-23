@@ -19,11 +19,13 @@ export function ImportPanel({
   imported,
   onAdd,
   onClear,
+  onResume,
 }: {
   existingIds: Set<string>;
   imported: ModelSpec[];
   onAdd: (m: ModelSource) => boolean;
   onClear: () => void;
+  onResume: () => void;
 }) {
   const { lang, t, fmt } = usePrefs();
   const [text, setText] = useState("");
@@ -36,6 +38,12 @@ export function ImportPanel({
   const error = preview?.[lang].error ?? validationError;
   const [copied, setCopied] = useState(false);
   const [fetching, setFetching] = useState(false);
+
+  const resetPreview = () => {
+    setPreview(null);
+    setValidationError(null);
+    setCopied(false);
+  };
 
   const convert = (raw = text) => {
     setCopied(false);
@@ -51,9 +59,9 @@ export function ImportPanel({
   /** Download config.json and the parameter count through the server (/api/hf-model). */
   const fetchFromHub = async () => {
     const repo = source.trim();
-    if (!repo) return;
+    if (!repo || fetching) return;
+    resetPreview();
     setFetching(true);
-    setValidationError(null);
     try {
       const res = await fetch(`${process.env.KV_ESTIMATOR_PUBLIC_BASE_PATH ?? ""}/api/hf-model?repo=${encodeURIComponent(repo)}`);
       const body = await res.json();
@@ -71,9 +79,17 @@ export function ImportPanel({
 
   const onFile = async (f: File | undefined) => {
     if (!f) return;
-    const content = await f.text();
-    setText(content);
-    convert(content);
+    resetPreview();
+    setFetching(true);
+    try {
+      const content = await f.text();
+      setText(content);
+      convert(content);
+    } catch {
+      setValidationError(t("Fichier illisible. Collez le JSON ci-dessous.", "Cannot read file. Paste the JSON instead."));
+    } finally {
+      setFetching(false);
+    }
   };
 
   const yaml = result ? modelToYaml(result.model) : "";
@@ -95,6 +111,8 @@ export function ImportPanel({
   return (
     <div>
       <h3>{t("Importer un modèle", "Import a model")}</h3>
+      <p>{t("Récupérez un dépôt public, choisissez un fichier JSON ou collez son contenu et cliquez sur Convertir. Vérifiez le modèle avant de l’utiliser.", "Fetch a public repository, choose a JSON file or paste its contents and select Convert. Check the preview before using the model.")}</p>
+      <fieldset disabled={fetching} className="import-inputs" onChange={resetPreview}>
       <div className="inline-form hub-fetch">
         <label htmlFor="hf-repo">{t("Dépôt Hugging Face", "Hugging Face repository")}</label>
         <input
@@ -116,6 +134,8 @@ export function ImportPanel({
           "The server downloads config.json and the parameter count (safetensors) from huggingface.co. For private or gated repositories, use the CLI with HF_TOKEN. Without network access, paste the file below.",
         )}
       </p>
+      <details>
+        <summary>{t("Formats acceptés et ligne de commande", "Supported formats and command line")}</summary>
       <p className="hint">
         {t("Collez le ", "Paste the ")}
         <code>config.json</code>
@@ -129,30 +149,37 @@ export function ImportPanel({
         {t(" ou ", " or ")}
         <code>pnpm run import-model --hf org/nom</code>.
       </p>
+      </details>
+      <label className="field-label" htmlFor="model-json">{t("Configuration JSON du modèle", "Model configuration JSON")}</label>
       <div className="import-grid">
-        <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder='{ "architectures": ["…"], "hidden_size": … }' spellCheck={false} rows={10} />
+        <textarea id="model-json" value={text} onChange={(e) => setText(e.target.value)} placeholder='{ "architectures": ["…"], "hidden_size": … }' spellCheck={false} rows={10} />
         <div className="import-side">
           <label>
             {t("Fichier", "File")}
-            <input type="file" accept=".json,application/json" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input type="file" accept=".json,application/json" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
           <label>
             {t("Paramètres totaux (B)", "Total parameters (B)")}
-            <input type="number" value={params} onChange={(e) => setParams(e.target.value)} placeholder="auto" />
+            <input type="number" step="any" value={params} onChange={(e) => setParams(e.target.value)} placeholder="auto" />
           </label>
           <label>
             {t("Paramètres actifs (B)", "Active parameters (B)")}
-            <input type="number" value={active} onChange={(e) => setActive(e.target.value)} placeholder="auto" />
+            <input type="number" step="any" value={active} onChange={(e) => setActive(e.target.value)} placeholder="auto" />
           </label>
           <button type="button" className="btn primary" onClick={() => convert()} disabled={!text.trim()}>
             {t("Convertir", "Convert")}
           </button>
         </div>
       </div>
-      {error && <pre className="error-box">{error}</pre>}
+      </fieldset>
+      {error && <div role="alert" className="error-box">
+        {error}
+        <p>{t("Le scénario est inchangé. Corrigez la source ou le JSON et réessayez.", "Your scenario is unchanged. Check the source or JSON and try again.")}</p>
+        <button type="button" className="btn" onClick={() => document.getElementById("model-json")?.focus()}>{t("Modifier le JSON", "Edit JSON")}</button>
+      </div>}
       {result && (
         <div className="import-result">
-          <p>
+          <p role="status">
             <strong>{result.model.name}</strong> — {fmt.params(result.model.paramsB)} {t("paramètres", "parameters")} ({PARAMS_SOURCE[result.paramsSource][lang]})
             {result.model.activeParamsB ? `, ${fmt.params(result.model.activeParamsB)} ${t("actifs", "active")}` : ""} ·{" "}
             {result.model.layers.map((l) => `${l.count} ${l.kind}`).join(" + ")}
@@ -164,7 +191,6 @@ export function ImportPanel({
               ))}
             </ul>
           )}
-          <pre className="yaml">{yaml}</pre>
           <div className="row-gap">
             <button
               type="button"
@@ -184,6 +210,11 @@ export function ImportPanel({
               {t("Utiliser dans l'estimateur", "Use in the estimator")}
             </button>
           </div>
+          {existingIds.has(result.model.id) && <div className="row-gap">
+            <span role="status">{t("Modèle ajouté et sélectionné.", "Model added and selected.")}</span>
+            <button type="button" className="btn primary" onClick={onResume}>{t("Voir les résultats", "View results")}</button>
+          </div>}
+          <pre className="yaml">{yaml}</pre>
           <p className="hint">
             {t(
               "« Utiliser » ajoute le modèle à la liste pour ce navigateur uniquement. Pour le partager, collez le YAML sous ",

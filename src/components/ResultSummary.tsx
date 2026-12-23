@@ -5,35 +5,43 @@ import type { Estimate } from "@/lib/calc";
 import { usePrefs } from "./Prefs";
 
 /** Observe presentation only; scenario state remains in the estimator. */
-export function ResultSummary({ fits, blocking, capacity, tokPerSec, pricePerGpu, gpuCount, targetId, loadFirst }: {
+export function ResultSummary({ fits, blocking, capacity, tokPerSec, pricePerGpu, gpuCount, onShowPlans, loadFirst }: {
   fits: boolean;
   blocking: boolean;
   capacity: Pick<Estimate, "activeSessions" | "schedulerLimit" | "sessions">;
   tokPerSec: number;
   pricePerGpu?: number;
   gpuCount: number;
-  targetId: string;
+  onShowPlans: () => void;
   loadFirst: boolean;
 }) {
   const { t, fmt } = usePrefs();
   const [pastIndicators, setPastIndicators] = useState(false);
   useEffect(() => {
-    const target = document.getElementById(targetId);
+    const target = document.getElementById("results-kpis");
     if (!target || loadFirst) return;
     const observer = new IntersectionObserver(([entry]) => {
       setPastIndicators(!entry.isIntersecting && entry.boundingClientRect.bottom <= 12);
     }, { rootMargin: "-12px 0px 0px 0px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [targetId, loadFirst]);
+  }, [loadFirst]);
+
+  if (loadFirst) return (
+    <div className="result-summary-anchor" data-visible="false">
+      <button type="button" className="result-summary" onClick={onShowPlans}>
+        <strong>{t("Voir les plans de déploiement", "View deployment plans")} ↓</strong>
+      </button>
+    </div>
+  );
 
   const goToResults = () => {
-    const target = document.getElementById(targetId);
+    const target = document.getElementById("results-kpis");
     target?.scrollIntoView({ block: "start" });
     target?.focus({ preventScroll: true });
   };
   return (
-    <div className="result-summary-anchor" data-visible={!loadFirst && pastIndicators}>
+    <div className="result-summary-anchor" data-visible={pastIndicators}>
       <button type="button" className="result-summary" onClick={goToResults}
         title={t("Voir les résultats détaillés", "See detailed results")}>
         <span className={blocking || !fits ? "lim-un" : "summary-good"}>

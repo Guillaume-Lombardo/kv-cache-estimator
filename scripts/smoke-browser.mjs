@@ -112,8 +112,128 @@ try {
   assert.equal(new URL(page.url()).searchParams.get("model"), "qwen3-8b-import-2");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kv-estimator:imported")));
   assert.deepEqual(saved.map((m) => [m.id, m.paramsB]), [["qwen3-8b-import", 9], ["qwen3-8b-import-2", 10]]);
+
+  // Replay the same journey in isolated browsers so pins, imports and tab preferences cannot leak.
+  for (const width of [1440, 320]) {
+    const mobile = width === 320;
+    const journey = await browser.newPage({
+      locale: "fr-FR", viewport: { width, height: 850 }, isMobile: mobile, hasTouch: mobile,
+    });
+    journey.on("pageerror", (e) => problems.push(e.message));
+    journey.setDefaultTimeout(5000);
+    const param = (name) => new URL(journey.url()).searchParams.get(name);
+    const fits = async () => assert.ok(await journey.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth && document.querySelector(".form").scrollWidth <= document.querySelector(".form").clientWidth + 2
+    ), `overflow at ${width}px, ${journey.url()}`);
+    const field = (name) => journey.getByRole("spinbutton", { name });
+    const button = (name) => journey.getByRole("button", { name });
+    await journey.goto(`${origin}${basePath}/?start=load&tab=workload&obj=sessions&ns=32&ctx=32768`, { waitUntil: "networkidle" });
+    assert.equal(param("tab"), "sizing");
+    const target = journey.locator("#target");
+    await target.fill("");
+    assert.equal(await target.inputValue(), "");
+    assert.equal(param("ns"), null);
+    await target.pressSequentially("300");
+    await target.press("Tab");
+    assert.equal(await target.inputValue(), "300");
+    assert.equal(param("ns"), "300");
+    for (const bad of ["", "0", "-1", "3.5", "100001"]) {
+      await target.fill(bad);
+      assert.equal(await target.getAttribute("aria-invalid"), "true");
+      await target.press("Enter");
+      assert.equal(await target.inputValue(), "300");
+      assert.equal(param("ns"), "300");
+    }
+    await target.fill("42");
+    await target.press("Escape");
+    assert.equal(await target.inputValue(), "300");
+    const price = field(/Prix par GPU/);
+    await price.fill("1.23");
+    await price.press("Enter");
+    await price.fill("-2");
+    await price.press("Tab");
+    assert.equal(param("usd"), "1.23");
+    await price.fill("");
+    await price.press("Tab");
+    assert.equal(param("usd"), null);
+    await journey.locator("#sizing-objective").selectOption("load");
+    for (const [label, key, value] of [[/Prompt moyen/, "in", "8193"], [/Débit de requêtes/, "rps", "0.01"], [/TTFT cible/, "ttft", "0.18"]]) {
+      const control = field(label);
+      await control.fill("");
+      await control.pressSequentially(value);
+      assert.equal(await control.evaluate((el) => el.validity.valid), true);
+      await control.press("Tab");
+      assert.equal(param(key), value);
+    }
+    await fits();
+    const shared = journey.url();
+    await journey.locator("#ctx").fill("8192");
+    await journey.locator("#ctx").press("Enter");
+    await journey.getByText(/Prompt et sortie dépassent/).waitFor();
+    await journey.locator("#ctx").fill("32768");
+    await journey.locator("#ctx").press("Enter");
+    await journey.locator(".plan-summary").waitFor();
+    await button(/Quelle capacité/).press("Enter");
+    assert.equal(param("tab"), "detail");
+    await fits();
+    await journey.locator(".advanced > summary").click();
+    const memory = field(/Mémoire visible par GPU/);
+    await memory.fill("79.25");
+    await memory.press("Enter");
+    assert.equal(param("mem"), "79.25");
+    await memory.fill("-1");
+    await memory.press("Tab");
+    assert.equal(param("mem"), "79.25");
+    await button(/Épingler$/).click();
+    await journey.locator("#tab-compare:focus").waitFor();
+    await journey.locator("#ctx").fill("8192");
+    await journey.locator("#ctx").press("Enter");
+    await journey.getByRole("checkbox", { name: /Masquer/ }).check();
+    await journey.locator('[data-metric="context"].compare-different').waitFor();
+    await fits();
+    await button(/Charger le scénario 1/).click();
+    assert.equal(param("ctx"), "32768");
+    await button(/Retirer le scénario 1/).click();
+    await journey.locator("#tab-compare:focus").waitFor();
+    await journey.keyboard.press("ArrowRight");
+    await journey.locator("#tab-import:focus").waitFor();
+    const json = journey.getByLabel("Configuration JSON du modèle");
+    await json.fill("{");
+    await button("Convertir").click();
+    await journey.getByRole("alert").filter({ hasText: /JSON invalide/ }).waitFor();
+    await button("Modifier le JSON").click();
+    assert.ok(await json.evaluate((el) => el === document.activeElement));
+    await fits();
+    await json.fill(input);
+    await button("Convertir").click();
+    await button("Utiliser dans l'estimateur").waitFor();
+    await json.fill("{}");
+    assert.equal(await button("Utiliser dans l'estimateur").count(), 0);
+    await journey.locator('input[type="file"]').setInputFiles({ name: "config.json", mimeType: "application/json", buffer: Buffer.from(input) });
+    await button("Utiliser dans l'estimateur").click();
+    assert.equal(param("model"), "qwen3-8b-import");
+    await fits();
+    await button("Voir les résultats").click();
+    await journey.locator("#results-kpis:focus").waitFor();
+    await button(/Quel matériel/).click();
+    assert.equal(param("start"), "load");
+    assert.equal(param("ns"), "300");
+    await journey.goto(shared, { waitUntil: "networkidle" });
+    assert.equal(await field(/Prompt moyen/).inputValue(), "8193");
+    assert.equal(await field(/Débit de requêtes/).inputValue(), "0.01");
+    assert.equal(await field(/TTFT cible/).inputValue(), "0.18");
+    await journey.locator("#sizing-objective").selectOption("sessions");
+    assert.equal(await target.inputValue(), "300");
+    await journey.locator(".sizing-apply").first().press("Enter");
+    await journey.locator("#results-kpis:focus").waitFor();
+    assert.equal(param("start"), null);
+    assert.equal(param("tab"), "detail");
+    await fits();
+    await journey.close();
+    console.log(`PASS ${width}px: drafts, sizing, comparison, imports, shared link and instance`);
+  }
 } catch (error) {
-  problems.push(String(error));
+  problems.push(error.stack ?? String(error));
 } finally {
   await browser.close();
 }
