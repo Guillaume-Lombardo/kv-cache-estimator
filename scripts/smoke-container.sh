@@ -175,7 +175,7 @@ check_browser
 stop_container
 
 # Change a scalar catalogue name without corrupting localized name mappings.
-sed 's/^    name: H100 SXM$/    name: CI_CUSTOM_CATALOGUE_H100/' \
+sed -e 's/^    name: H100 SXM$/    name: CI_CUSTOM_CATALOGUE_H100/' -e '/^    priceUsdPerHour:/d' \
   "$repo_dir/config/estimator.yaml" > "$test_dir/catalogue.yaml"
 chmod 755 "$test_dir"
 chmod 644 "$test_dir/catalogue.yaml"
@@ -186,4 +186,10 @@ wait_for_page
 check_estimator "$test_dir/page.html" fr
 grep -q 'CI_CUSTOM_CATALOGUE_' "$test_dir/page.html" || fail 'the mounted catalogue was not used.'
 [[ "$("$engine" exec "$container_id" id -u)" != 0 ]] || fail 'the container runs as root.'
+curl --fail --silent --show-error "$origin$base_path/api/estimate?model=qwen3-32b&obj=sessions&strategy=simplicity" |
+  node -e '
+    const { recommendations } = JSON.parse(require("node:fs").readFileSync(0, "utf8")).sizing;
+    if (recommendations.cost !== null || !recommendations.simplicity?.plan || recommendations.simplicity.plan.cost !== null)
+      throw Error("Unexpected recommendation without catalogue prices");
+  '
 echo "Container smoke tests passed for base path '${base_path:-/}'."

@@ -1,6 +1,8 @@
 import { MAX_CONTEXT, MIN_CONTEXT, isMoE, memoryFormatFor, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, ModelSpec } from "./config-schema";
 import { tr, type Lang } from "./i18n";
+import { GPU_GROUPS, type GpuGroupId } from "./gpu-groups";
+import { STRATEGIES, type Strategy } from "./strategies";
 import { defaultTp, divisors, gpuCountOptions, pickKvFormat, pickWeightFormat } from "./planning";
 
 /** Complete scenario state: URL-serializable and pinnable for comparison. */
@@ -11,6 +13,8 @@ export interface Scenario {
   tab?: TabId;
   sizingObjective?: "load" | "sessions";
   targetSessions?: number;
+  strategy?: Strategy;
+  group?: GpuGroupId | "all";
   modelId: string;
   ctx: number;
   gpuId: string;
@@ -120,6 +124,8 @@ export function scenarioFromQuery(cfg: AppConfig, models: ModelSpec[], q: QueryP
     start: q.start === "load" ? "load" : "hardware",
     tab: q.tab === undefined ? undefined : q.tab === "workload" ? "sizing" : ["detail", "perf", "sizing", "compare", "import"].includes(q.tab ?? "") ? q.tab as TabId : q.start === "load" ? "sizing" : "detail",
     sizingObjective: q.obj === "sessions" ? "sessions" : "load",
+    strategy: STRATEGIES.find((id) => q.strategy === id) ?? "cost",
+    group: GPU_GROUPS.find(({ id }) => q.group === id)?.id ?? "all",
     targetSessions: Math.ceil(positive(q.ns) ?? DEFAULT_TARGET_SESSIONS),
     modelId: model.id,
     ctx: clampContext(numParam(q.ctx), d.contextTokens),
@@ -171,6 +177,8 @@ export function scenarioFromQuery(cfg: AppConfig, models: ModelSpec[], q: QueryP
   ] as const) record(parameter, retained, "invalid-value", true);
   record("start", scenario.start, "invalid-value");
   if (q.tab !== "workload") record("tab", scenario.tab, "invalid-value");
+  record("strategy", scenario.strategy, "invalid-value");
+  record("group", scenario.group, "invalid-value");
   record("obj", scenario.sizingObjective, "invalid-value");
   return { scenario, adjustments };
 }
@@ -191,6 +199,8 @@ export function scenarioToQuery(s: Scenario): string {
   if (s.start === "load") q.set("start", "load");
   // An explicit default tab must override the recipient's browser preference too.
   if (s.tab) q.set("tab", s.tab);
+  if (s.strategy && s.strategy !== "cost") q.set("strategy", s.strategy);
+  if (s.group && s.group !== "all") q.set("group", s.group);
   if (s.sizingObjective === "sessions") q.set("obj", "sessions");
   if (s.targetSessions !== undefined && s.targetSessions !== DEFAULT_TARGET_SESSIONS) q.set("ns", String(s.targetSessions));
   if (s.memGiB) q.set("mem", String(s.memGiB));

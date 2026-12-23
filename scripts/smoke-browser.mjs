@@ -71,7 +71,7 @@ try {
   if (!pathname().startsWith(basePath || "/")) problems.push(`URL left the base path: ${page.url()}`);
 
   // The page, its downloaded report and the API must agree on repeated parameters and the active objective.
-  const query = "model=qwen3-32b&gpu=h100&n=2&ctx=4096&ctx=65536&tab=sizing&obj=sessions&ns=32";
+  const query = "model=qwen3-32b&gpu=h100&n=2&ctx=4096&ctx=65536&tab=sizing&obj=sessions&ns=32&strategy=headroom&group=nvidia-dc";
   await page.goto(`${origin}${basePath}/?${query}`, { waitUntil: "networkidle" });
   assert.equal(new URL(page.url()).searchParams.get("ctx"), "65536");
   const total = await page.locator(".sizing-table .row-current td").nth(1).innerText();
@@ -84,6 +84,11 @@ try {
   assert.equal(api.status(), 200);
   const report = await api.json();
   assert.deepEqual(exported.confidence, report.confidence);
+  assert.deepEqual(exported.sizing, report.sizing);
+  assert.equal(report.sizing.strategy, "headroom");
+  assert.equal(report.sizing.group, "nvidia-dc");
+  assert.ok(report.sizing.recommendations.headroom.plan.headroom >= 0);
+  assert.equal(await page.locator(".plan-options [aria-pressed=true] strong").innerText(), "Marge");
   assert.equal(report.confidence.sensitivity.performance.fullLoadBatch, report.results.activeSessions);
   assert.equal(exported.scenario.ctx, 65536);
   assert.equal(exported.sizing.objective, "sessions");
@@ -141,6 +146,23 @@ try {
     await journey.goto(`${origin}${basePath}/?start=load&tab=workload&obj=sessions&ns=32&ctx=32768`, { waitUntil: "networkidle" });
     assert.equal(param("tab"), "sizing");
     const target = journey.locator("#target");
+    const strategies = journey.getByRole("group", { name: "Stratégie", exact: true });
+    await strategies.getByRole("button", { name: /Simplicité/ }).press("Enter");
+    await waitForParam("strategy", "simplicity");
+    await journey.locator(".filter-row").getByRole("button", { name: /AMD/ }).click();
+    await waitForParam("group", "amd-dc");
+    const pick = journey.locator(".sizing-table td:first-child strong");
+    await pick.waitFor();
+    const planSummary = await journey.locator(".plan-summary").innerText();
+    await journey.locator(".sizing-sort select").selectOption("gpus");
+    assert.equal(await journey.locator(".plan-summary").innerText(), planSummary);
+    await journey.reload({ waitUntil: "networkidle" });
+    assert.equal(await journey.locator(".plan-summary").innerText(), planSummary);
+    await fits();
+    await journey.locator(".filter-row").getByRole("button", { name: "Toutes" }).click();
+    await strategies.getByRole("button", { name: /Coût/ }).click();
+    await waitForParam("strategy", null);
+    await waitForParam("group", null);
     await target.fill("");
     assert.equal(await target.inputValue(), "");
     assert.equal(param("ns"), null);
