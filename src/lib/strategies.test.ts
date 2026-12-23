@@ -40,6 +40,14 @@ describe("catalogue strategies", async () => {
     expect(deploymentNodes({ ...row, gpuCount: 9, replicas: 2 })).toBe(4);
   });
 
+  it("prioritizes fleet size over avoiding inter-node communication", () => {
+    const scenario = scenarioFromQuery(cfg, cfg.models, {
+      model: "qwen2.5-72b", group: "pcie", obj: "sessions", ns: "500", ctx: "32768", strategy: "simplicity",
+    }).scenario;
+    const { simplicity } = buildReport(cfg, cfg.models, scenario, "en")!.sizing.recommendations;
+    expect(simplicity?.plan).toMatchObject({ nodes: 8, nodesPerInstance: 8, tp: 4, pp: 16 });
+  });
+
   it("returns three distinct winners and finds extra capacity without extra GPUs", () => {
     const scenario = { ...s, targetSessions: 80 };
     const { recommendations } = sizeScenario(cfg, input, scenario);

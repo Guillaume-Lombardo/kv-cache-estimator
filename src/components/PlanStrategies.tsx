@@ -9,12 +9,12 @@ export function PlanStrategies({ strategy, recommendations, objective, onChange 
   onChange: (strategy: Strategy) => void;
 }) {
   const { t, fmt } = usePrefs();
-  const labels = { cost: t("Coût", "Cost"), simplicity: t("Simplicité", "Simplicity"), headroom: t("Marge", "Headroom") };
+  const labels = { cost: t("Coût", "Cost"), simplicity: t("Simplicité · moins de serveurs", "Simplicity · fewest servers"), headroom: t("Marge", "Headroom") };
   const reasons = {
     cost: t("Coût horaire connu le plus bas, toutes répliques comprises. À égalité, moins de GPU puis absence de PP.",
       "Lowest known hourly cost across all replicas. Ties favor fewer GPUs, then no PP."),
-    simplicity: t("Moins de nœuds au total, puis instances sur un seul nœud, sans PP ni EP, moins de GPU et de répliques. Le coût peut augmenter.",
-      "Minimize total nodes, then prefer single-node instances, no PP or EP, fewer GPUs and replicas. This can cost more."),
+    simplicity: t("Un minimum de serveurs, même si cela impose une instance distribuée. À égalité, priorité aux instances locales, puis sans PP ni EP, puis à moins de GPU et de répliques.",
+      "Minimize servers even when this requires a distributed instance. At equal server counts, prefer local instances, then no PP or EP, fewer GPUs and fewer replicas."),
     headroom: t("Marge maximale parmi les plans utilisant le minimum de GPU pour chaque carte. Le coût peut augmenter.",
       "Most headroom among plans using the fewest GPUs for each card. This can cost more."),
   };
