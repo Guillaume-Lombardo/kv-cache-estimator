@@ -912,6 +912,7 @@ models:
     revision: 001e8a39c5a0559a4da5683056bcc5547f0a2a18
     paramsB: 95.2
     activeParamsB: 6.7
+    routing: { experts: 512, topK: 10, layers: 28 }
     hiddenSize: 3072
     vocabSize: 262144
     attentionHeads: 16
@@ -920,7 +921,7 @@ models:
     extraUnquantizedParamsB: 2.15
     layers:
       - { kind: linear, count: 32, ssmElements: 196608, convElements: 50688, label: Gated DeltaProduct }
-      - { kind: full, count: 8, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true }
+      - { kind: full, count: 8, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true, topK: 2048, indexScoreDim: 512 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 8.25
@@ -938,6 +939,7 @@ models:
     revision: 5941d164b2d55751022d52304750b9878eafac29
     paramsB: 422.1
     activeParamsB: 24.1
+    routing: { experts: 512, topK: 10, layers: 36 }
     hiddenSize: 5632
     vocabSize: 262144
     attentionHeads: 32
@@ -945,7 +947,7 @@ models:
     expertParamsB: 405.9
     layers:
       - { kind: linear, count: 40, ssmElements: 327680, convElements: 84480, label: Gated DeltaProduct }
-      - { kind: full, count: 12, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true }
+      - { kind: full, count: 12, kvHeads: 1, headDim: 256, extraBytesPerToken: 132, replicateExtra: true, topK: 2048, indexScoreDim: 1024 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 16
@@ -964,6 +966,7 @@ models:
     paramsB: 1053.2
     activeParamsB: 52
     expertParamsB: 1029.2
+    routing: { experts: 128, topK: 4, layers: 71 }
     hiddenSize: 6144
     vocabSize: 204800
     extraUnquantizedParamsB: 4.68
@@ -972,9 +975,9 @@ models:
       # DeepSeek Sparse Attention: FP8 indexer (128 dimensions + FP32 scale) on the 44 "full" indexer layers;
       # the other 28 reuse the previous index (IndexShare). Cross-layer KV sharing: layers 39, 43, ..., 71
       # read layer 35's latent and store only their own indexer keys.
-      - { kind: mla, count: 35, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132 }
-      - { kind: mla, count: 28, kvLoraRank: 512, ropeHeadDim: 64 }
-      - { kind: mla, count: 9, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132, kvShared: true }
+      - { kind: mla, count: 35, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132, qkNopeHeadDim: 64, vHeadDim: 128, topK: 2048, indexScoreDim: 4096 }
+      - { kind: mla, count: 28, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 64, vHeadDim: 128, topK: 2048 }
+      - { kind: mla, count: 9, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132, kvShared: true, qkNopeHeadDim: 64, vHeadDim: 128, topK: 2048, indexScoreDim: 4096 }
     maxContext: 1048576
     nativeWeightFormat: fp8
     officialWeightFormats: [fp8, nvfp4]
@@ -995,12 +998,13 @@ models:
     paramsB: 675
     activeParamsB: 41
     expertParamsB: 653.9
+    routing: { experts: 128, topK: 4, layers: 58 }
     hiddenSize: 7168
     vocabSize: 131072
     extraUnquantizedParamsB: 2.5
     attentionHeads: 128
     layers:
-      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 294912
     nativeWeightFormat: fp8
     officialWeightFormats: [bf16, fp8, nvfp4]
@@ -1233,14 +1237,15 @@ models:
     paramsB: 753.3
     activeParamsB: 40
     expertParamsB: 724.8
+    routing: { experts: 256, topK: 8, layers: 75 }
     hiddenSize: 6144
     vocabSize: 154880
     attentionHeads: 64
     layers:
       # DeepSeek Sparse Attention: FP8 indexer (128 dimensions + FP32 scale) on the 21 "full" layers;
       # the other 57 reuse the index (IndexShare).
-      - { kind: mla, count: 21, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132 }
-      - { kind: mla, count: 57, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 21, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132, qkNopeHeadDim: 192, vHeadDim: 256, topK: 2048, indexScoreDim: 4096 }
+      - { kind: mla, count: 57, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 192, vHeadDim: 256, topK: 2048 }
     maxContext: 1048576
     nativeWeightFormat: fp8
     officialWeightFormats: [bf16, fp8]
@@ -1258,13 +1263,14 @@ models:
     paramsB: 321.3
     activeParamsB: 17
     expertParamsB: 304.4
+    routing: { experts: 288, topK: 8, layers: 42 }
     hiddenSize: 4096
     vocabSize: 154880
     attentionHeads: 64
     layers:
       - { kind: linear, count: 34, ssmElements: 1048576, convElements: 73728, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
       # DSA indexer with 4x key pooling (index_kpool): about 132/4 bytes per token.
-      - { kind: mla, count: 11, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 33 }
+      - { kind: mla, count: 11, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 33, qkNopeHeadDim: 256, vHeadDim: 256, topK: 2048, indexScoreDim: 1024 }
     maxContext: 1048576
     nativeWeightFormat: fp8
     officialWeightFormats: [fp8]
@@ -1303,6 +1309,7 @@ models:
     paramsB: 358.3
     activeParamsB: 32
     expertParamsB: 335.9
+    routing: { experts: 160, topK: 8, layers: 89 }
     hiddenSize: 5120
     vocabSize: 151552
     attentionHeads: 96
@@ -1379,11 +1386,12 @@ models:
     paramsB: 31.2
     activeParamsB: 3
     expertParamsB: 27.8
+    routing: { experts: 64, topK: 4, layers: 46 }
     hiddenSize: 2048
     vocabSize: 154880
     attentionHeads: 20
     layers:
-      - { kind: mla, count: 47, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 47, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 192, vHeadDim: 256 }
     maxContext: 202752
     nativeWeightFormat: bf16
     officialWeightFormats: [bf16]
@@ -1413,13 +1421,14 @@ models:
     paramsB: 2780.11
     activeParamsB: 104
     expertParamsB: 2722.74
+    routing: { experts: 896, topK: 16, layers: 92 }
     hiddenSize: 7168
     vocabSize: 163840
     extraUnquantizedParamsB: 55.02
     attentionHeads: 96
     layers:
       - { kind: linear, count: 69, ssmElements: 1572864, convElements: 110592, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
-      - { kind: mla, count: 24, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 132 }
+      - { kind: mla, count: 24, kvLoraRank: 512, ropeHeadDim: 0, extraBytesPerToken: 132, qkNopeHeadDim: 128, vHeadDim: 128, topK: 2048, indexScoreDim: 4096 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     officialWeightFormats: [mxfp4, nvfp4]
@@ -1438,13 +1447,14 @@ models:
     paramsB: 2800
     activeParamsB: 100
     expertParamsB: 2721
+    routing: { experts: 896, topK: 16, layers: 92 }
     hiddenSize: 7168
     vocabSize: 163840
     extraUnquantizedParamsB: 54.8
     attentionHeads: 96
     layers:
       - { kind: linear, count: 69, ssmElements: 1572864, convElements: 110592, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
-      - { kind: mla, count: 24, kvLoraRank: 512, ropeHeadDim: 0 }
+      - { kind: mla, count: 24, kvLoraRank: 512, ropeHeadDim: 0, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     officialWeightFormats: [mxfp4]
@@ -1463,12 +1473,13 @@ models:
     paramsB: 1027
     activeParamsB: 32
     expertParamsB: 1014.6
+    routing: { experts: 384, topK: 8, layers: 60 }
     hiddenSize: 7168
     vocabSize: 163840
     extraUnquantizedParamsB: 9.8
     attentionHeads: 64
     layers:
-      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 262144
     nativeWeightFormat: int4
     nativeBitsPerParam: 4.5
@@ -1506,11 +1517,12 @@ models:
     paramsB: 1026.4
     activeParamsB: 32
     expertParamsB: 1014.6
+    routing: { experts: 384, topK: 8, layers: 60 }
     hiddenSize: 7168
     vocabSize: 163840
     attentionHeads: 64
     layers:
-      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 61, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 262144
     nativeWeightFormat: fp8
     officialWeightFormats: [fp8]
@@ -1548,6 +1560,7 @@ models:
     paramsB: 1024
     activeParamsB: 42
     expertParamsB: 999.6
+    routing: { experts: 384, topK: 8, layers: 69 }
     hiddenSize: 6144
     vocabSize: 152576
     extraUnquantizedParamsB: 8.8
@@ -1571,6 +1584,7 @@ models:
     paramsB: 311
     activeParamsB: 15
     expertParamsB: 303.2
+    routing: { experts: 256, topK: 8, layers: 47 }
     hiddenSize: 4096
     vocabSize: 152576
     extraUnquantizedParamsB: 2.85
@@ -1635,6 +1649,7 @@ models:
     paramsB: 55.96
     activeParamsB: 3
     expertParamsB: 32.21
+    routing: { experts: 256, topK: 8, layers: 40 }
     hiddenSize: 2048
     vocabSize: 248320
     ngramParamsB: 20.48
@@ -1642,7 +1657,7 @@ models:
     attentionHeads: 16
     layers:
       - { kind: linear, count: 30, ssmElements: 524288, convElements: 24576, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
-      - { kind: full, count: 10, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true }
+      - { kind: full, count: 10, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true, topK: 2048, indexScoreDim: 128 }
     maxContext: 1048576
     nativeWeightFormat: bf16
     officialWeightFormats: [bf16, fp8]
@@ -1662,6 +1677,7 @@ models:
     paramsB: 177.39
     activeParamsB: 6
     expertParamsB: 120.8
+    routing: { experts: 512, topK: 10, layers: 48 }
     hiddenSize: 2560
     vocabSize: 248320
     ngramParamsB: 51.2
@@ -1669,7 +1685,7 @@ models:
     attentionHeads: 24
     layers:
       - { kind: linear, count: 36, ssmElements: 786432, convElements: 30720, label: { fr: "Gated DeltaNet (état constant)", en: "Gated DeltaNet (constant state)" } }
-      - { kind: full, count: 12, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true }
+      - { kind: full, count: 12, kvHeads: 2, headDim: 256, extraBytesPerToken: 64, replicateExtra: true, topK: 2048, indexScoreDim: 128 }
     maxContext: 262144
     maxContextExtended: 1000000
     nativeWeightFormat: bf16
@@ -1690,6 +1706,7 @@ models:
     paramsB: 2419.8
     activeParamsB: 95
     expertParamsB: 2370.82
+    routing: { experts: 512, topK: 10, layers: 92 }
     hiddenSize: 8192
     vocabSize: 248320
     extraUnquantizedParamsB: 44.91
@@ -1738,6 +1755,7 @@ models:
     paramsB: 35.95
     activeParamsB: 3
     expertParamsB: 32.2
+    routing: { experts: 256, topK: 8, layers: 40 }
     hiddenSize: 2048
     vocabSize: 248320
     extraUnquantizedParamsB: 0.4
@@ -1809,6 +1827,7 @@ models:
     paramsB: 35.95
     activeParamsB: 3
     expertParamsB: 32.2
+    routing: { experts: 256, topK: 8, layers: 40 }
     hiddenSize: 2048
     vocabSize: 248320
     extraUnquantizedParamsB: 0.4
@@ -1852,6 +1871,7 @@ models:
     paramsB: 235.09
     activeParamsB: 22
     expertParamsB: 227.1
+    routing: { experts: 128, topK: 8, layers: 94 }
     hiddenSize: 4096
     vocabSize: 151936
     attentionHeads: 64
@@ -2026,6 +2046,8 @@ models:
     paramsB: 748
     activeParamsB: 16
     expertParamsB: 543.6
+    lookupParamsB: 196.6138496
+    routing: { experts: 384, topK: 6, layers: 40 }
     hiddenSize: 5120
     vocabSize: 129280
     extraUnquantizedParamsB: 0.69
@@ -2033,9 +2055,12 @@ models:
     layers:
       # CSA2: only layers 2, 8, 14 and 20 compress the KV (ratios 2, 2, 2, 1) and own the FP4 indexer
       # keys; the other layers read those entries and keep only their 128-token window.
-      - { kind: compressed, count: 36, headDim: 512, window: 128 }
-      - { kind: compressed, count: 3, headDim: 512, compressRatio: 2, window: 128, extraBytesPerEntry: 68 }
-      - { kind: compressed, count: 1, headDim: 512, compressRatio: 1, window: 128, extraBytesPerEntry: 68 }
+      - { kind: compressed, count: 2, headDim: 512, window: 128 }
+      - { kind: compressed, count: 3, headDim: 512, compressRatio: 2, window: 128, extraBytesPerEntry: 68, topK: 512, indexScoreDim: 4096 }
+      - { kind: compressed, count: 15, headDim: 512, window: 128, topK: 512, sharedRatio: 2 }
+      - { kind: compressed, count: 1, headDim: 512, compressRatio: 1, window: 128, extraBytesPerEntry: 68, topK: 512, indexScoreDim: 4096 }
+      - { kind: compressed, count: 15, headDim: 512, window: 128, topK: 512, sharedRatio: 1 }
+      - { kind: compressed, count: 4, headDim: 512, window: 128, topK: 512, sharedRatio: 1, indexScoreDim: 4096 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 8
@@ -2056,6 +2081,7 @@ models:
     paramsB: 1572
     activeParamsB: 49
     expertParamsB: 1547.4
+    routing: { experts: 384, topK: 6, layers: 61 }
     hiddenSize: 7168
     vocabSize: 129280
     extraUnquantizedParamsB: 1.05
@@ -2063,7 +2089,7 @@ models:
     layers:
       # Hybrid attention: CSA (1 entry per 4 tokens + FP4 indexer) alternates with HCA (1 per 128).
       - { kind: compressed, count: 31, headDim: 512, compressRatio: 128, window: 128 }
-      - { kind: compressed, count: 30, headDim: 512, compressRatio: 4, window: 128, extraBytesPerEntry: 68 }
+      - { kind: compressed, count: 30, headDim: 512, compressRatio: 4, window: 128, extraBytesPerEntry: 68, topK: 1024, indexScoreDim: 8192 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 8
@@ -2083,6 +2109,7 @@ models:
     paramsB: 284
     activeParamsB: 13
     expertParamsB: 277
+    routing: { experts: 256, topK: 6, layers: 43 }
     hiddenSize: 4096
     vocabSize: 129280
     extraUnquantizedParamsB: 0.39
@@ -2090,7 +2117,7 @@ models:
     layers:
       # Layers 0-1: 128-token window only. Then CSA (1 entry per 4 tokens + FP4 indexer) alternates with HCA (1 per 128).
       - { kind: compressed, count: 2, headDim: 512, window: 128 }
-      - { kind: compressed, count: 21, headDim: 512, compressRatio: 4, window: 128, extraBytesPerEntry: 68 }
+      - { kind: compressed, count: 21, headDim: 512, compressRatio: 4, window: 128, extraBytesPerEntry: 68, topK: 512, indexScoreDim: 8192 }
       - { kind: compressed, count: 20, headDim: 512, compressRatio: 128, window: 128 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
@@ -2355,6 +2382,7 @@ models:
     paramsB: 124.45
     activeParamsB: 12
     expertParamsB: 112.7
+    routing: { experts: 512, topK: 22, layers: 40 }
     hiddenSize: 4096
     vocabSize: 131072
     extraUnquantizedParamsB: 0.85
@@ -2406,6 +2434,7 @@ models:
     paramsB: 123.6
     activeParamsB: 12
     expertParamsB: 112.7
+    routing: { experts: 512, topK: 22, layers: 40 }
     hiddenSize: 4096
     vocabSize: 131072
     attentionHeads: 32
@@ -2429,6 +2458,7 @@ models:
     revision: 23c98627bbd8895ab66fa8fc4d489e54a0999ffa
     paramsB: 31.58
     activeParamsB: 3.6
+    routing: { experts: 128, topK: 6, layers: 23 }
     hiddenSize: 2688
     vocabSize: 131072
     attentionHeads: 32
@@ -2454,6 +2484,7 @@ models:
     paramsB: 31.58
     activeParamsB: 3.6
     expertParamsB: 29.4
+    routing: { experts: 128, topK: 6, layers: 23 }
     hiddenSize: 2688
     vocabSize: 131072
     attentionHeads: 32
@@ -2540,6 +2571,7 @@ models:
     paramsB: 26.54
     activeParamsB: 4
     expertParamsB: 22.8
+    routing: { experts: 128, topK: 8, layers: 30 }
     hiddenSize: 2816
     vocabSize: 262144
     tiedEmbeddings: true
@@ -2623,12 +2655,13 @@ models:
     paramsB: 427.05
     activeParamsB: 23
     expertParamsB: 413.12
+    routing: { experts: 128, topK: 4, layers: 57 }
     hiddenSize: 6144
     vocabSize: 200064
     extraUnquantizedParamsB: 0.91
     attentionHeads: 64
     layers:
-      - { kind: full, count: 60, kvHeads: 4, headDim: 128, indexHeadDim: 128 }
+      - { kind: full, count: 60, kvHeads: 4, headDim: 128, indexHeadDim: 128, topK: 2176, indexScoreDim: 512 }
     maxContext: 1048576
     nativeWeightFormat: nvfp4
     nativeNonExpertBitsPerParam: 8.25
@@ -2673,6 +2706,7 @@ models:
     paramsB: 228.69
     activeParamsB: 10
     expertParamsB: 224.6
+    routing: { experts: 256, topK: 8, layers: 62 }
     hiddenSize: 3072
     vocabSize: 200064
     attentionHeads: 48
@@ -2694,6 +2728,7 @@ models:
     paramsB: 501.27
     activeParamsB: 23
     expertParamsB: 493.4
+    routing: { experts: 256, topK: 8, layers: 52 }
     hiddenSize: 5120
     vocabSize: 151936
     attentionHeads: 48
@@ -2717,6 +2752,7 @@ models:
     paramsB: 75.11
     activeParamsB: 3.44
     expertParamsB: 72.48
+    routing: { experts: 384, topK: 6, layers: 48 }
     hiddenSize: 2560
     vocabSize: 128000
     extraUnquantizedParamsB: 1.74
@@ -2724,8 +2760,8 @@ models:
     layers:
       - { kind: sliding, count: 40, kvHeads: 4, headDim: 128, window: 513 }
       # Only layers 4, 19, 24 and 29 own sparse KV pages (zero-based). The index is replicated in TP.
-      - { kind: full, count: 4, kvHeads: 4, headDim: 128, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } }
-      - { kind: full, count: 6, kvHeads: 4, headDim: 128, kvShared: true }
+      - { kind: full, count: 4, kvHeads: 4, headDim: 128, topK: 2184, fixedKv: { bytesPerHead: 144, replicatedBytesPerToken: 84 } }
+      - { kind: full, count: 6, kvHeads: 4, headDim: 128, topK: 2184, kvShared: true }
     maxContext: 262144
     maxContextExtended: 1048576
     nativeWeightFormat: fp8
@@ -2743,6 +2779,7 @@ models:
     paramsB: 78.1
     activeParamsB: 3.46
     expertParamsB: 75.5
+    routing: { experts: 384, topK: 6, layers: 50 }
     hiddenSize: 2560
     vocabSize: 128000
     attentionHeads: 48
@@ -2766,6 +2803,7 @@ models:
     paramsB: 78.1
     activeParamsB: 3.46
     expertParamsB: 75.5
+    routing: { experts: 384, topK: 6, layers: 50 }
     hiddenSize: 2560
     vocabSize: 128000
     attentionHeads: 48
@@ -2842,6 +2880,7 @@ models:
     paramsB: 1641.74
     activeParamsB: 48
     expertParamsB: 1468.88
+    routing: { experts: 768, topK: 12, layers: 38 }
     hiddenSize: 8192
     vocabSize: 163840
     extraUnquantizedParamsB: 138.1
@@ -2849,8 +2888,8 @@ models:
     ngramUnquantized: true
     attentionHeads: 64
     layers:
-      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 256 }
-      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 256, qkNopeHeadDim: 128, vHeadDim: 128, topK: 3088, indexScoreDim: 4096 }
+      - { kind: mla, count: 38, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128, topK: 3088 }
     maxContext: 524288
     nativeWeightFormat: bf16
     officialWeightFormats: [bf16, int4]
@@ -2868,6 +2907,7 @@ models:
     paramsB: 1658
     activeParamsB: 48
     expertParamsB: 1468.8
+    lookupParamsB: 135
     hiddenSize: 8192
     vocabSize: 163840
     attentionHeads: 64
@@ -2917,13 +2957,14 @@ models:
     paramsB: 572.57
     activeParamsB: 25
     expertParamsB: 555.66
+    routing: { experts: 512, topK: 8, layers: 68 }
     hiddenSize: 4096
     vocabSize: 157184
     extraUnquantizedParamsB: 0.66
     attentionHeads: 64
     layers:
       - { kind: linear, count: 63, ssmElements: 1048576, convElements: 73728, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
-      - { kind: mla, count: 9, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 9, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 262144
     maxContextExtended: 1048576
     nativeWeightFormat: fp8
@@ -2942,13 +2983,14 @@ models:
     paramsB: 127.92
     activeParamsB: 5.5
     expertParamsB: 123.82
+    routing: { experts: 512, topK: 8, layers: 40 }
     hiddenSize: 2560
     vocabSize: 157184
     extraUnquantizedParamsB: 0.51
     attentionHeads: 32
     layers:
       - { kind: linear, count: 35, ssmElements: 524288, convElements: 36864, label: { fr: "KDA (état constant)", en: "KDA (constant state)" } }
-      - { kind: mla, count: 7, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 7, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 128, vHeadDim: 128 }
     maxContext: 262144
     maxContextExtended: 1048576
     nativeWeightFormat: fp8
@@ -3017,13 +3059,14 @@ models:
     paramsB: 770
     activeParamsB: 49
     expertParamsB: 743.9
+    routing: { experts: 256, topK: 8, layers: 78 }
     hiddenSize: 6144
     vocabSize: 120832
     attentionHeads: 64
     layers:
       # MLA + sparse indexer: 21 layers compute the index, the other 57 reuse it.
-      - { kind: mla, count: 21, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132 }
-      - { kind: mla, count: 57, kvLoraRank: 512, ropeHeadDim: 64 }
+      - { kind: mla, count: 21, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 132, qkNopeHeadDim: 192, vHeadDim: 256, topK: 2048, indexScoreDim: 4096 }
+      - { kind: mla, count: 57, kvLoraRank: 512, ropeHeadDim: 64, qkNopeHeadDim: 192, vHeadDim: 256, topK: 2048 }
     maxContext: 1048576
     nativeWeightFormat: bf16
     officialWeightFormats: [bf16, fp8]
@@ -3063,13 +3106,14 @@ models:
     paramsB: 299.56
     activeParamsB: 14
     expertParamsB: 289.91
+    routing: { experts: 512, topK: 10, layers: 42 }
     hiddenSize: 4096
     vocabSize: 201216
     extraUnquantizedParamsB: 0.49
     attentionHeads: 64
     layers:
       - { kind: compressed, count: 37, headDim: 512, compressRatio: 128, window: 128 }
-      - { kind: mla, count: 6, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 68 }
+      - { kind: mla, count: 6, kvLoraRank: 512, ropeHeadDim: 64, extraBytesPerToken: 68, qkNopeHeadDim: 192, vHeadDim: 256, topK: 2048, indexScoreDim: 8192 }
     maxContext: 1048576
     nativeWeightFormat: mxfp4
     nativeNonExpertBitsPerParam: 8
@@ -3130,6 +3174,7 @@ models:
     paramsB: 218.75
     activeParamsB: 25
     expertParamsB: 206.2
+    routing: { experts: 128, topK: 8, layers: 32 }
     hiddenSize: 4096
     vocabSize: 262144
     tiedEmbeddings: true

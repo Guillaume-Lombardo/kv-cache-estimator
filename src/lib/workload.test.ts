@@ -89,7 +89,9 @@ describe("prefill", async () => {
     const pp2 = resolveScenario(cfg, cfg.models, scenarioFromQuery(cfg, cfg.models, { model: "qwen3-8b", gpu: "h100", n: "2", tp: "1" }).scenario, "en")!;
     const p1 = estimatePerf(one, estimate(one), cfg.performance).prefillSeconds;
     const p2 = estimatePerf(pp2, estimate(pp2), cfg.performance).prefillSeconds;
-    expect(p2).toBeCloseTo(p1, 6);
+    const transfer = cfg.performance.collectiveLatencyUs.nvlink * 1e-6 * Math.ceil(one.contextTokens / estimate(one).memory.overhead.batchedTokens)
+      + one.contextTokens * one.model.hiddenSize * 2 / (one.gpu.interconnect.bandwidthGBs * 1e9);
+    expect(p2).toBeCloseTo(p1 + transfer, 9);
   });
 });
 
@@ -97,6 +99,21 @@ describe("workload", async () => {
   const cfg = await load();
   const w: Workload = { inputTokens: 2000, outputTokens: 500, requestsPerSec: 2, ttftSeconds: 2, itlMs: 50 };
   const inputFor = (q: QueryParams) => resolveScenario(cfg, cfg.models, scenarioFromQuery(cfg, cfg.models, { n: "1", ...q }).scenario, "en")!;
+
+  it("uses the prompt latency for TTFT and the amortized demand for both serving modes", () => {
+    const input = inputFor({ model: "kimi-k2-instruct", gpu: "b200", n: "8", w: "fp8", ctx: "262144", mode: "dp-ep" });
+    const load = { ...w, inputTokens: 131072, requestsPerSec: 0.01, ttftSeconds: 60 };
+    const a = analyzeWorkload(cfg, input, load);
+    const prompt = { ...input, contextTokens: load.inputTokens };
+    const p = estimatePerf(prompt, estimate(prompt), cfg.performance);
+    expect(a.single.prefillUtil).toBeCloseTo(0.01 * p.prefillServiceSeconds, 10);
+    expect(a.disaggregated!.prefillUtil).toBeCloseTo(a.single.prefillUtil, 10);
+    expect(a.single.ttftSeconds).toBeCloseTo(p.prefillSeconds / (1 - a.single.prefillUtil), 8);
+    const tight = analyzeWorkload(cfg, input, { ...load, ttftSeconds: p.prefillServiceSeconds });
+    expect(tight.infeasible).toBe("ttft-unreachable");
+    expect(tight.aggregated).toBeNull();
+    expect(tight.disaggregated).toBeNull();
+  });
 
   it("concurrency follows Little's law at the solved ITL", () => {
     const a = analyzeWorkload(cfg, inputFor({ model: "qwen3-8b", gpu: "h100", ctx: "32768" }), w);
