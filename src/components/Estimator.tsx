@@ -731,7 +731,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
           <MemoryBar est={est} gpuCount={s.gpuCount} />
 
           <IssuesPanel issues={issues} notices={notices.map((n) => n[lang])} onFindMinimum={() => {
-            update({ sizingObjective: "sessions", targetSessions: 1 });
+            update({ sizingObjective: "sessions", targetSessions: 1, strategy: "cost", group: "all" });
             setSizingReset((n) => n + 1);
             openTab("sizing");
           }} />

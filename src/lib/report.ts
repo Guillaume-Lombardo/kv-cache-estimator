@@ -4,7 +4,8 @@ import type { AppConfig, ModelSpec } from "./config-schema";
 import type { Lang } from "./i18n";
 import { estimatePerf } from "./perf";
 import { launchCommand, resolveScenario, type Scenario, type ScenarioAdjustment } from "./scenario";
-import { analyzeWorkload, sizeScenario } from "./workload";
+import { deploymentNodes } from "./strategies";
+import { analyzeWorkload, sizeScenario, type DeploymentSizingRow } from "./workload";
 
 /** Items the estimate leaves out, reported with every result. */
 export const UNMODELLED: Record<Lang, string[]> = {
@@ -33,6 +34,40 @@ export const UNMODELLED: Record<Lang, string[]> = {
 const gib = (b: number) => b / GIB;
 const finite = (x: number) => (Number.isFinite(x) ? x : null);
 
+function reportRow(r: DeploymentSizingRow) {
+  return {
+    gpuId: r.gpu.id,
+    pricing: {
+      source: r.priceSource,
+      usdPerGpuHour: r.unitPriceUsdPerHour,
+      note: r.priceSource === "catalogue" ? r.gpu.priceNote ?? null : null,
+    },
+    note: r.note ?? null,
+    plan: r.gpuCount === null || r.gpus === null ? null : {
+      headroom: r.headroom,
+      limitingFactor: r.limitingFactor,
+      nodes: deploymentNodes(r),
+      nodesPerInstance: Math.ceil(r.gpuCount / r.gpu.maxGpusPerNode),
+      gpus: r.gpus,
+      replicas: r.replicas,
+      gpusPerInstance: r.gpuCount,
+      mode: r.mode,
+      tp: r.tp,
+      pp: r.pp,
+      weightFormat: r.weightFormat,
+      kvFormat: r.kvFormat,
+      kvCapacityPerInstance: r.kvCapacityPerInstance,
+      schedulerLimitPerInstance: r.schedulerLimitPerInstance,
+      concurrency: r.concurrency,
+      capacity: r.capacity,
+      ttftSeconds: r.ttftSeconds,
+      itlMs: r.itlMs,
+      cost: r.cost,
+      disaggregatedGpus: r.disaggregatedGpus,
+    },
+  };
+}
+
 /** Machine-readable result of a scenario: JSON export, /api/estimate and the CLI. Null if an identifier is unknown. */
 export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, lang: Lang, adjustments: ScenarioAdjustment[] = []) {
   const input = resolveScenario(cfg, models, s, lang);
@@ -42,7 +77,7 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
   const issues = collectIssues(input, est, cfg.weightFormats);
   const command = launchCommand(input, est.tp, est.pp);
   const wl = analyzeWorkload(cfg, input, s.workload, s.priceUsd ?? input.gpu.priceUsdPerHour);
-  const { objective, targetSessions, rows } = sizeScenario(cfg, input, s);
+  const { objective, targetSessions, strategy, group, recommendations, rows } = sizeScenario(cfg, input, s);
   const ov = est.memory.overhead;
   return {
     scenario: s,
@@ -125,28 +160,14 @@ export function buildReport(cfg: AppConfig, models: ModelSpec[], s: Scenario, la
       version: 1,
       objective,
       targetSessions: objective === "sessions" ? targetSessions : null,
-      rows: rows.map((r) => ({
-        gpuId: r.gpu.id,
-        note: r.note ?? null,
-        plan: r.gpuCount === null || r.gpus === null ? null : {
-          gpus: r.gpus,
-          replicas: r.replicas,
-          gpusPerInstance: r.gpuCount,
-          mode: r.mode,
-          tp: r.tp,
-          pp: r.pp,
-          weightFormat: r.weightFormat,
-          kvFormat: r.kvFormat,
-          kvCapacityPerInstance: r.kvCapacityPerInstance,
-          schedulerLimitPerInstance: r.schedulerLimitPerInstance,
-          concurrency: r.concurrency,
-          capacity: r.capacity,
-          ttftSeconds: r.ttftSeconds,
-          itlMs: r.itlMs,
-          cost: r.cost,
-          disaggregatedGpus: r.disaggregatedGpus,
-        },
-      })),
+      strategy,
+      group,
+      recommendations: {
+        cost: recommendations.cost && reportRow(recommendations.cost),
+        simplicity: recommendations.simplicity && reportRow(recommendations.simplicity),
+        headroom: recommendations.headroom && reportRow(recommendations.headroom),
+      },
+      rows: rows.map(reportRow),
     },
     issues,
     unmodelled: UNMODELLED[lang],

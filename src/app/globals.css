@@ -1402,6 +1402,21 @@ h3 {
 .results-heading.row-between, .results-heading h2 { margin: 0; }
 .tab { scroll-margin-top: 96px; }
 .tab:focus-visible { outline-offset: -2px; }
+.plan-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.plan-options .btn {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plan-options .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .plan-summary {
   background: var(--accent-soft);
   border-radius: 8px;

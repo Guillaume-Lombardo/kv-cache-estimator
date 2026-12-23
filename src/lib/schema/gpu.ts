@@ -17,6 +17,7 @@ export const gpuSchema = z.strictObject({
   vendor: z.enum(["nvidia", "amd"]).default("nvidia"),
   /** Indicative on-demand price per GPU-hour, in USD (cost estimates only). */
   priceUsdPerHour: z.number().positive().optional(),
+  priceNote: text.optional(),
   architecture: z.string(),
   computeCapability: z.string(),
   /** Driver-visible memory, in GiB. */

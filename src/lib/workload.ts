@@ -1,5 +1,7 @@
 import { collectIssues, estimate, type EstimateInput, type ParallelMode } from "./calc";
 import type { AppConfig, GpuSpec } from "./config-schema";
+import { gpuGroupOf } from "./gpu-groups";
+import { comparePlans, deploymentNodes, recommend, type Strategy } from "./strategies";
 import { tr } from "./i18n";
 import { estimatePerf, type PerfEstimate } from "./perf";
 import { formatsFor, gpuCountOptions, instanceInputs, type SizingBase } from "./planning";
@@ -254,6 +256,11 @@ export type SizingSort = "cost" | "gpus";
 
 export interface DeploymentSizingRow extends WorkloadSizingRow {
   pp: number;
+  priceSource: "override" | "catalogue" | "missing";
+  unitPriceUsdPerHour: number | null;
+  /** Smallest unused fraction of the objective's limits. */
+  headroom: number | null;
+  limitingFactor: "capacity" | "prefill" | "ttft" | "itl" | null;
   kvCapacityPerInstance: number;
   schedulerLimitPerInstance: number;
   /** Capacity across all replicas, at the objective's request length. */
@@ -277,25 +284,43 @@ export function sortSizingRows<T extends WorkloadSizingRow>(rows: T[], sort: Siz
   );
 }
 
-/** Both objectives evaluate the same instance shapes, with identical replicas behind a router. */
-export function sizeForDeployment(
-  cfg: AppConfig, base: SizingBase, w: Workload,
-  options: { objective: SizingObjective; targetSessions?: number; sort?: SizingSort; baseGpuId?: string; priceOverride?: number },
-): DeploymentSizingRow[] {
+interface SizingOptions {
+  objective: SizingObjective;
+  targetSessions?: number;
+  sort?: SizingSort;
+  baseGpuId?: string;
+  priceOverride?: number;
+  strategy?: Strategy;
+}
+
+/** One pass per card. Each layout uses its minimum feasible replica count. */
+function deploymentChoices(cfg: AppConfig, base: SizingBase, w: Workload, options: SizingOptions) {
   const t = tr(base.lang ?? "fr");
   const target = Math.max(1, Math.ceil(options.targetSessions ?? 1));
-  const rows = cfg.gpus.map((gpu): DeploymentSizingRow => {
+  return cfg.gpus.map((gpu): Record<Strategy, DeploymentSizingRow> => {
     const { wfId, kfId, notes } = formatsFor(cfg, base, gpu);
-    const price = gpu.id === options.baseGpuId && options.priceOverride ? options.priceOverride : gpu.priceUsdPerHour;
+    const override = gpu.id === options.baseGpuId ? options.priceOverride : undefined;
+    const price = override ?? gpu.priceUsdPerHour;
+    const pricing: Pick<DeploymentSizingRow, "priceSource" | "unitPriceUsdPerHour"> = {
+      unitPriceUsdPerHour: price ?? null,
+      priceSource: override ? "override" : price ? "catalogue" : "missing",
+    };
     const candidates: DeploymentSizingRow[] = [];
-    let best: DeploymentSizingRow | undefined;
+    let cheapest: DeploymentSizingRow | undefined;
+    let simplest: DeploymentSizingRow | undefined;
     for (const n of gpuCountOptions(cfg, gpu, base.model, base.engine)) {
-      if (best && n > best.gpus! * 1.1) break;
+      // A larger layout may use fewer nodes by packing replicas better.
+      // Stop only beyond the current node budget and the TP alternative note.
+      if (simplest) {
+        const singleNodeTp = deploymentNodes(simplest) === 1 && simplest.mode === "tp-pp" && simplest.pp === 1;
+        if (n > simplest.gpus! * 1.1 && (singleNodeTp || n > deploymentNodes(simplest) * gpu.maxGpusPerNode)) break;
+      }
       for (const input of instanceInputs(cfg, base, gpu, n, options.baseGpuId)) {
         const est = estimate(input);
         if (est.activeSessions < 1) continue;
         const issues = collectIssues(input, est, cfg.weightFormats);
         if (issues.some((i) => i.severity === "error")) continue;
+        const limits: [NonNullable<DeploymentSizingRow["limitingFactor"]>, number][] = [];
         let kvCapacityPerInstance = est.sessions;
         let replicas: number, capacity: number, concurrency: number, ttftSeconds: number, itlMs: number;
         let cost: Cost | null, disaggregatedGpus: number | null = null;
@@ -309,6 +334,7 @@ export function sizeForDeployment(
           concurrency = replicas * agg.load.concurrency;
           ttftSeconds = agg.load.ttftSeconds;
           itlMs = agg.load.itlMs;
+          limits.push(["prefill", agg.load.prefillUtil], ["ttft", ttftSeconds / w.ttftSeconds], ["itl", itlMs / w.itlMs]);
           cost = plan.cost.aggregated;
           disaggregatedGpus = plan.disaggregated?.gpus ?? null;
         } else {
@@ -324,38 +350,65 @@ export function sizeForDeployment(
           const usdPerMillion = usdPerHour === null ? null : usdPerHour / (replicas * rate.tokPerSecTotal * 3600) * 1e6;
           cost = usdPerHour === null ? null : { usdPerHour, usdPerMillionOutput: usdPerMillion!, usdPerMillionTotal: usdPerMillion! };
         }
+        limits.unshift(["capacity", concurrency / capacity]);
+        const [limitingFactor, used] = limits.reduce((a, b) => b[1] > a[1] ? b : a);
+        if (!Number.isFinite(used) || !Number.isSafeInteger(replicas * n) || !Number.isFinite(capacity)) continue;
+        if (cost && !Number.isFinite(cost.usdPerHour)) cost = null;
         const row: DeploymentSizingRow = {
+          ...pricing, limitingFactor, headroom: 1 - used,
           gpu, gpuCount: n, mode: input.mode, tp: input.tp, weightFormat: wfId, kvFormat: kfId,
           pp: est.pp, kvCapacityPerInstance, schedulerLimitPerInstance: est.schedulerLimit,
           replicas, gpus: replicas * n, capacity, concurrency, ttftSeconds, itlMs, cost, disaggregatedGpus,
           note: [...notes, ...(issues.some((i) => i.unverifiedParallelism) ? [t("parallélisme non vérifié", "unverified parallelism")] : [])].join(", ") || undefined,
         };
         candidates.push(row);
-        best = sortSizingRows(best ? [best, row] : [row], "gpus")[0];
+        if (!cheapest || comparePlans(row, cheapest, "cost") < 0) cheapest = row;
+        if (!simplest || comparePlans(row, simplest, "simplicity") < 0) simplest = row;
       }
     }
-    if (!best) return {
-      gpu, gpuCount: null, mode: "tp-pp", tp: 1, weightFormat: wfId, kvFormat: kfId,
-      pp: 1, kvCapacityPerInstance: 0, schedulerLimitPerInstance: 0,
-      replicas: 0, gpus: null, capacity: 0, concurrency: 0, disaggregatedGpus: null, itlMs: null, ttftSeconds: null, cost: null,
-      note: [...notes, t("objectifs inatteignables", "targets unreachable")].join(", "),
-    };
-    if (pipeline(best) && candidates.some((r) => r.mode === "tp-pp" && !pipeline(r) && r.gpus! >= best!.gpus! * 0.9 && r.gpus! <= best!.gpus! * 1.1)) {
-      best = { ...best, note: [best.note, t("PP > 1 : TP seul avec répliques disponible à coût ± 10 %", "PP > 1: TP-only replicas available within 10% cost")].filter(Boolean).join(", ") };
+    if (!cheapest || !simplest) {
+      const unavailable: DeploymentSizingRow = {
+        ...pricing, headroom: null, limitingFactor: null,
+        gpu, gpuCount: null, mode: "tp-pp", tp: 1, weightFormat: wfId, kvFormat: kfId,
+        pp: 1, kvCapacityPerInstance: 0, schedulerLimitPerInstance: 0,
+        replicas: 0, gpus: null, capacity: 0, concurrency: 0, disaggregatedGpus: null, itlMs: null, ttftSeconds: null, cost: null,
+        note: [...notes, t("objectifs inatteignables", "targets unreachable")].join(", "),
+      };
+      return { cost: unavailable, simplicity: unavailable, headroom: unavailable };
     }
-    return best;
+    const minimum = cheapest.gpus;
+    const headroom = recommend(candidates.filter((r) => r.gpus === minimum), "headroom")!;
+    // Keep diagnostics on every selected shape, including alternatives shared by strategies.
+    for (const best of new Set([cheapest, simplest, headroom])) {
+      if (price && pipeline(best) && candidates.some((r) => r.mode === "tp-pp" && !pipeline(r) &&
+          r.gpus! >= best.gpus! * 0.9 && r.gpus! <= best.gpus! * 1.1)) {
+        best.note = [best.note, t("PP > 1 : TP seul avec répliques disponible à coût ± 10 %", "PP > 1: TP-only replicas available within 10% cost")].filter(Boolean).join(", ");
+      }
+    }
+    return { cost: cheapest, simplicity: simplest, headroom };
   });
-  return sortSizingRows(rows, options.sort);
+}
+
+export function sizeForDeployment(cfg: AppConfig, base: SizingBase, w: Workload, options: SizingOptions): DeploymentSizingRow[] {
+  return sortSizingRows(deploymentChoices(cfg, base, w, options).map((c) => c[options.strategy ?? "cost"]), options.sort);
 }
 
 /** Shared scenario defaults and card-specific overrides for the sizing table and reports. */
 export function sizeScenario(cfg: AppConfig, input: EstimateInput, scenario: Scenario, sort: SizingSort = "cost") {
   const objective = scenario.sizingObjective ?? "load";
   const targetSessions = scenario.targetSessions ?? DEFAULT_TARGET_SESSIONS;
-  const rows = sizeForDeployment(cfg,
+  const { strategy = "cost", group = "all" } = scenario;
+  const gpus = cfg.gpus.filter((gpu) => group === "all" || gpuGroupOf(gpu) === group);
+  const choices = deploymentChoices({ ...cfg, gpus },
     { ...input, weightFormatId: input.weightFormat.id, kvFormatId: input.kvFormat.id }, scenario.workload,
     { objective, targetSessions, sort, baseGpuId: input.gpu.id, priceOverride: scenario.priceUsd });
-  return { objective, targetSessions, rows };
+  const rows = sortSizingRows(choices.map((c) => c[strategy]), sort);
+  const recommendations = {
+    cost: recommend(choices.map((c) => c.cost), "cost"),
+    simplicity: recommend(choices.map((c) => c.simplicity), "simplicity"),
+    headroom: recommend(choices.map((c) => c.headroom), "headroom"),
+  };
+  return { objective, targetSessions, strategy, group, rows, recommendations };
 }
 
 /** Compatible workload-only entry point used by comparison and existing callers. */

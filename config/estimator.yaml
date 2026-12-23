@@ -325,7 +325,8 @@ gpus:
     name: { fr: "A100 SXM 40 Go", en: "A100 SXM 40 GB" }
     family: A100
     variant: { fr: "SXM 40 Go", en: "SXM 40 GB" }
-    priceUsdPerHour: 1.3 # estimate: no price survey for the 40 GB model
+    priceUsdPerHour: 1.3
+    priceNote: { fr: "Estimation sans relevé pour le modèle 40 Go", en: "estimate: no price survey for the 40 GB model" }
     architecture: Ampere
     computeCapability: "8.0"
     memoryGiB: 39.6
@@ -520,7 +521,8 @@ gpus:
     name: H100 NVL
     family: H100
     variant: { fr: "NVL 94 Go (PCIe)", en: "NVL 94 GB (PCIe)" }
-    priceUsdPerHour: 3.0 # estimate: no price survey
+    priceUsdPerHour: 3.0
+    priceNote: { fr: "Estimation sans relevé de prix", en: "estimate: no price survey" }
     architecture: Hopper
     computeCapability: "9.0"
     memoryGiB: 93.6
@@ -562,7 +564,8 @@ gpus:
     name: H200 NVL
     family: H200
     variant: { fr: "NVL 141 Go (PCIe)", en: "NVL 141 GB (PCIe)" }
-    priceUsdPerHour: 4.0 # estimate: no price survey
+    priceUsdPerHour: 4.0
+    priceNote: { fr: "Estimation sans relevé de prix", en: "estimate: no price survey" }
     architecture: Hopper
     computeCapability: "9.0"
     memoryGiB: 140.4
@@ -583,7 +586,8 @@ gpus:
     name: { fr: "GH200 (96 Go)", en: "GH200 (96 GB)" }
     family: GH200
     variant: { fr: "96 Go HBM3", en: "96 GB HBM3" }
-    priceUsdPerHour: 3.3 # estimate: priced like an H100
+    priceUsdPerHour: 3.3
+    priceNote: { fr: "Estimation au prix du H100", en: "estimate: priced like an H100" }
     architecture: Hopper + Grace
     computeCapability: "9.0"
     memoryGiB: 95.6
@@ -606,7 +610,8 @@ gpus:
     name: { fr: "GH200 (144 Go)", en: "GH200 (144 GB)" }
     family: GH200
     variant: { fr: "144 Go HBM3e", en: "144 GB HBM3e" }
-    priceUsdPerHour: 4.2 # estimate: priced like an H200
+    priceUsdPerHour: 4.2
+    priceNote: { fr: "Estimation au prix du H200", en: "estimate: priced like an H200" }
     architecture: Hopper + Grace
     computeCapability: "9.0"
     memoryGiB: 139.5
@@ -711,7 +716,8 @@ gpus:
     name: GB300
     family: B300
     variant: { fr: "GB300 NVL72", en: "GB300 NVL72" }
-    priceUsdPerHour: 10.0 # estimate: no price survey
+    priceUsdPerHour: 10.0
+    priceNote: { fr: "Estimation sans relevé de prix", en: "estimate: no price survey" }
     architecture: Blackwell Ultra + Grace
     computeCapability: "10.3"
     memoryGiB: 268.2
@@ -767,7 +773,8 @@ gpus:
     name: MI325X
     family: MI325X
     vendor: amd
-    priceUsdPerHour: 4.2 # low confidence: two providers
+    priceUsdPerHour: 4.2
+    priceNote: { fr: "Faible confiance, deux fournisseurs", en: "low confidence: two providers" }
     architecture: CDNA 3
     computeCapability: gfx942
     memoryGiB: 255.5
@@ -788,7 +795,8 @@ gpus:
     name: MI355X
     family: MI355X
     vendor: amd
-    priceUsdPerHour: 7.0 # low confidence
+    priceUsdPerHour: 7.0
+    priceNote: { fr: "Faible confiance", en: "low confidence" }
     architecture: CDNA 4
     computeCapability: gfx950
     memoryGiB: 287.5
@@ -851,7 +859,8 @@ gpus:
     name: RTX 4090
     family: RTX 4090
     segment: pcie
-    priceUsdPerHour: 0.6 # estimate: community clouds, no price survey
+    priceUsdPerHour: 0.6
+    priceNote: { fr: "Estimation pour les clouds communautaires sans relevé de prix", en: "estimate: community clouds, no price survey" }
     architecture: Ada Lovelace
     computeCapability: "8.9"
     memoryGiB: 23.99
@@ -872,7 +881,8 @@ gpus:
     name: RTX 5090
     family: RTX 5090
     segment: pcie
-    priceUsdPerHour: 0.9 # estimate: community clouds, no price survey
+    priceUsdPerHour: 0.9
+    priceNote: { fr: "Estimation pour les clouds communautaires sans relevé de prix", en: "estimate: community clouds, no price survey" }
     architecture: Blackwell (GB202)
     computeCapability: "12.0"
     memoryGiB: 31.8

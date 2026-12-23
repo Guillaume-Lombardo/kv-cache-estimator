@@ -4,10 +4,11 @@ import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { contextLabel, type EstimateInput, type ParallelMode } from "@/lib/calc";
 import type { AppConfig } from "@/lib/config-schema";
-import { GPU_GROUPS, gpuGroupOf, type GpuGroupId } from "@/lib/gpu-groups";
+import { GPU_GROUPS } from "@/lib/gpu-groups";
 import { DEFAULT_TARGET_SESSIONS, type Scenario } from "@/lib/scenario";
-import { sizeScenario, type SizingObjective, type SizingSort } from "@/lib/workload";
+import { sizeScenario, sortSizingRows, type SizingObjective, type SizingSort } from "@/lib/workload";
 import { usePrefs } from "./Prefs";
+import { PlanStrategies } from "./PlanStrategies";
 import { NumberField } from "./NumberField";
 import { WorkloadFields, WorkloadPanel } from "./WorkloadPanel";
 
@@ -67,16 +68,14 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
   loadFirst: boolean;
 }) {
   const { lang, t, fmt } = usePrefs();
-  const [group, setGroup] = useState<GpuGroupId | "all">("all");
   const [sort, setSort] = useState<SizingSort>("cost");
   const { workload, priceUsd } = scenario;
-  const { objective, rows } = useMemo(
-    () => sizeScenario(config, input, scenario, sort), [config, input, scenario, sort],
+  const { objective, group, strategy, recommendations, rows: plans } = useMemo(
+    () => sizeScenario(config, input, scenario), [config, input, scenario],
   );
 
+  const rows = sort === "cost" ? plans : sortSizingRows(plans, sort);
   const analysis = objective === "load" && <WorkloadPanel config={config} input={input} workload={workload} priceUsd={priceUsd} />;
-  const visible = rows.filter((r) => group === "all" || gpuGroupOf(r.gpu) === group);
-  const first = visible.find((r) => r.gpus !== null);
   const tooLong = objective === "load" && workload.inputTokens + workload.outputTokens > input.contextTokens;
   return (
     <div className="unified-sizing">
@@ -85,7 +84,7 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
       <h3>{t("Cartes pour cet objectif", "Cards for this objective")}</h3>
       <div className="filter-row">
         {(["all", ...GPU_GROUPS.map((g) => g.id)] as const).map((id) => (
-          <button key={id} type="button" aria-pressed={group === id} className={`btn${group === id ? " primary" : ""}`} onClick={() => setGroup(id)}>
+          <button key={id} type="button" aria-pressed={group === id} className={`btn${group === id ? " primary" : ""}`} onClick={() => onUpdate({ group: id })}>
             {id === "all" ? t("Toutes", "All") : GPU_GROUPS.find((g) => g.id === id)![lang]}
           </button>
         ))}
@@ -93,23 +92,20 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
           <option value="cost">{t("Coût", "Cost")}</option><option value="gpus">GPUs</option>
         </select></label>
       </div>
-      <p role="status" className={first ? "plan-summary" : "error-box"}>
-        {first ? <>
-          <strong>{first.gpu.name} · {first.gpus} GPUs</strong> — {first.replicas} × {first.gpuCount} GPUs
-          {first.cost && ` · ${fmt.num(first.cost.usdPerHour)} $/h`}
-          <br />{t("Premier résultat du tri. Choisissez une carte pour examiner une seule instance.", "First matching plan in sort order. Select a card to inspect one instance.")}
-        </> : !visible.length ? t("Aucune carte dans ce groupe. Choisissez Toutes.", "No cards in this group. Select All.")
+      <PlanStrategies strategy={strategy} recommendations={recommendations} objective={objective} onChange={(strategy) => onUpdate({ strategy })} />
+      {!recommendations.simplicity && <p role="status" className="error-box">
+        {!rows.length ? t("Aucune carte dans ce groupe. Choisissez Toutes.", "No cards in this group. Select All.")
           : tooLong ? t("Prompt et sortie dépassent le contexte. Augmentez la fenêtre ou réduisez la requête.", "Prompt and output exceed the context. Increase the window or shorten the request.")
           : t("Aucun plan compatible. Vérifiez le contexte, les objectifs et le filtre de cartes.", "No matching plan. Check the context, targets and card filter.")}
-      </p>
+      </p>}
       <div className="table-wrap" role="region" tabIndex={0} aria-label={t("Plans de déploiement", "Deployment plans")}>
         <table className="table compact clickable sizing-table">
           <thead><tr>
             <th>{t("Carte", "Card")}</th><th className="num">{t("GPUs au total", "Total GPUs")}</th><th>{t("Instance", "Instance")}</th>
             <th className="num">{objective === "sessions" ? "Sessions" : t("Requêtes simultanées", "Concurrent requests")}</th>
-            <th className="num">TTFT</th><th className="num">ITL</th><th className="num">$/h</th><th className="num">{t("$/M tokens sortie", "$/M output tokens")}</th><th>{t("Remarque", "Note")}</th>
+            <th className="num">TTFT</th><th className="num">ITL</th><th className="num">$/h</th><th className="num">{t("$/M tokens sortie", "$/M output tokens")}</th><th className="num">{t("Marge", "Headroom")}</th><th>{t("Remarque", "Note")}</th>
           </tr></thead>
-          <tbody>{visible.map((r) => {
+          <tbody>{rows.map((r) => {
             const apply = () => r.gpuCount !== null && onApply({ gpuId: r.gpu.id, gpuCount: r.gpuCount, mode: r.mode, tp: r.tp, wf: r.weightFormat, kf: r.kvFormat });
             return <tr key={r.gpu.id} className={r.gpuCount === null ? "row-disabled" : r.gpu.id === input.gpu.id ? "row-current" : ""}
               // Blurring a draft can reorder the rows between mousedown and mouseup.
@@ -125,7 +121,7 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
                 }
               }}
               onClick={apply}>
-              <td>{r.gpuCount === null ? r.gpu.name : <button type="button" className="link sizing-apply" aria-label={t(`Appliquer une instance · ${r.gpu.name}`, `Apply one instance · ${r.gpu.name}`)}>{r.gpu.name}</button>}</td>
+              <td>{r.gpuCount === null ? r.gpu.name : <button type="button" className="link sizing-apply" aria-label={t(`Appliquer une instance · ${r.gpu.name}`, `Apply one instance · ${r.gpu.name}`)}>{r.gpu.name}</button>}{r === recommendations[strategy] && <strong> · {t("Choix", "Pick")}</strong>}</td>
               <td className="num">{r.gpus ?? "—"}</td>
               <td>{r.gpuCount === null ? "—" : <>{r.replicas} × {r.gpuCount} GPUs<br /><span className="muted">{r.mode === "dp-ep" ? "DP-attention + EP" : `TP ${r.tp} × PP ${r.pp}`}</span></>}</td>
               <td className="num">{r.gpuCount === null ? "—" : `${fmt.int(Math.ceil(r.concurrency))} / ${fmt.int(r.capacity)}`}</td>
@@ -133,7 +129,8 @@ export function SizingPanel({ config, input, scenario, onUpdate, onApply, loadFi
               <td className="num">{r.itlMs === null ? "—" : `${fmt.num(r.itlMs)} ms`}</td>
               <td className="num">{r.cost ? fmt.num(r.cost.usdPerHour) : "—"}</td>
               <td className="num">{r.cost ? fmt.num(r.cost.usdPerMillionOutput) : "—"}</td>
-              <td className="muted">{r.note}</td>
+              <td className="num">{r.headroom === null ? "—" : `${fmt.num(100 * r.headroom)} %`}</td>
+              <td className="muted">{[r.note, r.priceSource === "override" ? t("Prix saisi", "Price override") : r.priceSource === "catalogue" && r.gpu.priceNote].filter(Boolean).join(" · ")}</td>
             </tr>;
           })}</tbody>
         </table>
