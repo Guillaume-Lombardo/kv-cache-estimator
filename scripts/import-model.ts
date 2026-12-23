@@ -6,11 +6,12 @@
 //   pnpm run import-model --hf org/repo [--revision sha] [options…]   (downloads config.json and the parameter count;
 //                           HF_TOKEN opens gated repositories)
 //
-// --append adds the entry to the configuration file (models section), then validates it.
-import { readFile, appendFile } from "node:fs/promises";
+// --append validates the original and updated catalogues before replacing the file.
+import { readFile } from "node:fs/promises";
 import { fetchHfModel } from "../src/lib/hf-fetch";
 import { convertHfConfig, modelToYaml, type ImportOptions } from "../src/lib/hf-import";
-import { configPath, parseConfigFile } from "../src/lib/load-config";
+import { appendModel } from "./append-model";
+import { configPath } from "../src/lib/load-config";
 
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith("--") && !isValue(a));
@@ -37,32 +38,21 @@ async function main() {
     name: opt("name"),
     family: opt("family"),
     source: opt("source"),
-    revision: opt("revision"),
+    revision: hf ? undefined : opt("revision"),
     paramsB: opt("params") ? Number(opt("params")) : undefined,
     activeParamsB: opt("active") ? Number(opt("active")) : undefined,
   };
   const { model, warnings, paramsSource } = convertHfConfig(json, options);
-  const yaml = modelToYaml(model);
 
   console.error(`# ${model.name} — paramètres : ${model.paramsB} B (${paramsSource})`);
   for (const w of warnings) console.error(`# ⚠ ${w}`);
 
   if (args.includes("--append")) {
     const target = configPath();
-    const current = await parseConfigFile(target);
-    if (current.ok && current.config.models.some((m) => m.id === model.id)) {
-      console.error(`✗ id déjà présent dans ${target} : ${model.id} (utilisez --id)`);
-      process.exit(1);
-    }
-    await appendFile(target, `\n${yaml}`);
-    const after = await parseConfigFile(target);
-    if (!after.ok) {
-      console.error(`✗ Le fichier n'est plus valide après ajout :\n${after.error}`);
-      process.exit(1);
-    }
+    await appendModel(target, model);
     console.error(`✓ Ajouté à ${target}`);
   } else {
-    process.stdout.write(yaml + "\n");
+    process.stdout.write(modelToYaml(model) + "\n");
   }
 }
 

@@ -20,7 +20,12 @@ export function buildImportPreview(
     }
     try {
       const result = convertHfConfig(json, { ...options, lang });
-      if (existingIds.has(result.model.id)) result.model.id = `${result.model.id}-import`;
+      const base = result.model.id;
+      if (existingIds.has(base)) {
+        let id = `${base}-import`;
+        for (let n = 2; existingIds.has(id); n++) id = `${base}-import-${n}`;
+        result.model.id = id;
+      }
       return [lang, { result, error: null }];
     } catch (e) {
       return [lang, { result: null, error: (e as Error).message }];

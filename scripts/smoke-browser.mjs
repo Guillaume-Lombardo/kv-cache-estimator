@@ -89,6 +89,21 @@ try {
   assert.equal(total, "10");
   assert.equal(plan(exported).gpus, Number(total));
   assert.equal(plan(report).gpus, Number(total));
+
+  // Import two variants of the same catalogue model. An old preview must never overwrite either one.
+  await page.goto(`${origin}${basePath}/?tab=import`, { waitUntil: "networkidle" });
+  await page.locator(".import-grid textarea").fill(await readFile(new URL("../config/upstream/Qwen__Qwen3-8B.json", import.meta.url), "utf8"));
+  const useModel = page.getByRole("button", { name: "Utiliser dans l'estimateur" });
+  for (const params of ["9", "10"]) {
+    await page.getByLabel("Paramètres totaux (B)").fill(params);
+    await page.getByRole("button", { name: "Convertir" }).click();
+    await useModel.click();
+    assert.equal(await useModel.isDisabled(), true);
+  }
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(new URL(page.url()).searchParams.get("model"), "qwen3-8b-import-2");
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("kv-estimator:imported")));
+  assert.deepEqual(saved.map((m) => [m.id, m.paramsB]), [["qwen3-8b-import", 9], ["qwen3-8b-import-2", 10]]);
 } catch (error) {
   problems.push(String(error));
 } finally {
@@ -100,4 +115,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
-console.log(`Browser check passed for ${origin}${basePath}/ (CSS applied, JavaScript hydrated, FR/EN toggle, sizing export and API).`);
+console.log(`Browser check passed for ${origin}${basePath}/ (CSS applied, JavaScript hydrated, FR/EN toggle, sizing export, API and repeated imports).`);

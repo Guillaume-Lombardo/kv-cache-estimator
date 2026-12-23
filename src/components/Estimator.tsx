@@ -233,7 +233,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     writeStorage(STORAGE.pinned, next);
   };
   const addImported = (source: ModelSource) => {
-    const next = [...imported.filter((x) => x.id !== source.id), { ...source, family: source.family || IMPORTED_FAMILY }];
+    if (models.some((m) => m.id === source.id)) return;
+    const next = [...imported, { ...source, family: source.family || IMPORTED_FAMILY }];
     setImported(next);
     writeStorage(STORAGE.imported, next);
     const m = localize(source, lang);

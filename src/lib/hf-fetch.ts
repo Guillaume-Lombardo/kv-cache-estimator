@@ -46,7 +46,7 @@ export async function fetchHfModel(
       throw new HfFetchError(`Hugging Face unreachable (${(e as Error).message})`, 502);
     }
     if (res.status === 401 || res.status === 403)
-      throw new HfFetchError(`${repo}: access denied (gated or private repository; set HF_TOKEN on the server)`, 403);
+      throw new HfFetchError(`${repo}: access denied (gated or private repository; use the CLI with HF_TOKEN)`, 403);
     return res;
   };
 

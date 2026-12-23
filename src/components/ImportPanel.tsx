@@ -107,8 +107,8 @@ export function ImportPanel({
       </div>
       <p className="hint">
         {t(
-          "Le serveur télécharge le config.json et le nombre de paramètres (safetensors) depuis huggingface.co. Dépôts restreints : définissez HF_TOKEN côté serveur. Sans accès réseau, collez le fichier ci-dessous.",
-          "The server downloads config.json and the parameter count (safetensors) from huggingface.co. Gated repositories: set HF_TOKEN on the server. Without network access, paste the file below.",
+          "Le serveur télécharge le config.json et le nombre de paramètres (safetensors) depuis huggingface.co. Pour les dépôts privés ou restreints, utilisez la ligne de commande avec HF_TOKEN. Sans accès réseau, collez le fichier ci-dessous.",
+          "The server downloads config.json and the parameter count (safetensors) from huggingface.co. For private or gated repositories, use the CLI with HF_TOKEN. Without network access, paste the file below.",
         )}
       </p>
       <p className="hint">
@@ -175,7 +175,7 @@ export function ImportPanel({
             >
               {copied ? t("✓ Copié", "✓ Copied") : t("Copier le YAML", "Copy the YAML")}
             </button>
-            <button type="button" className="btn primary" onClick={add}>
+            <button type="button" className="btn primary" onClick={add} disabled={existingIds.has(result.model.id)}>
               {t("Utiliser dans l'estimateur", "Use in the estimator")}
             </button>
           </div>
