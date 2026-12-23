@@ -162,7 +162,7 @@ export function IssuesPanel({ issues, notices, onFindMinimum }: { issues: Issue[
       </h2>
       <ul>
         {notices.map((n) => (
-          <li key={n} className="issue notice">
+          <li key={n} className="issue notice" role="status">
             <span aria-hidden>🔁</span>
             <div>
               <strong>{t("Ajusté automatiquement", "Adjusted automatically")}</strong>

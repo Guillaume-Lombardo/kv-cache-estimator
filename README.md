@@ -12,7 +12,7 @@ French and English interface · light, dark or system theme · shareable URLs ·
 |---|---|
 | Does the model fit? How much KV cache per request, how many concurrent sessions? | Indicators, memory bar, **Detail** tab |
 | How fast? Tokens per second per session, in aggregate and per GPU; prefill time | **Throughput** tab |
-| How many GPUs for N requests per second within TTFT and ITL targets, at what cost? Aggregated or prefill/decode disaggregated (llm-d)? | **Sizing → Load and latency** (or **Start from load**) |
+| How many GPUs for N requests per second within TTFT and ITL targets, at what cost? Aggregated or prefill/decode disaggregated (llm-d)? | **Sizing → Load and latency** (or **What hardware do I need?**) |
 | Cheapest deployment or fewest GPUs for N full-context sessions, including replicas | **Sizing → Concurrent sessions** |
 | Which of several setups is best? | **Comparison** tab (up to six pinned scenarios) |
 | What about a model that is not in the list? | **Import a model** tab, by Hugging Face repository |
@@ -101,7 +101,11 @@ KV per request follows each model's attention layout:
 
 Parallelism changes where it lands. TP shards KV heads and replicates them beyond their count, and replicates MLA latents. PP sizes the most loaded stage. DP-attention keeps each request on one GPU and shards only routed experts.
 
-Choose **Start from hardware** to inspect an instance, or **Start from load** (`?start=load`) to enter a model, average prompt/output lengths, request rate and latency targets. Hardware settings stay in a closed **Hardware** section and the recommendation table appears immediately. Applying a row returns to hardware mode with one instance configured; the table's replicas describe the complete deployment.
+Choose **How much fits on my hardware?** to inspect an instance, or **What hardware do I need?** (`?start=load`) to enter a model, average prompt/output lengths, request rate and latency targets. Switching paths keeps the model, context, engine, formats and both sets of targets. The **Reference instance** section holds the selected cards. The first matching deployment reflects the current sort and filter. Applying a row returns to hardware mode with one instance configured; the table's replicas describe the complete deployment.
+
+Use the arrow keys to browse hardware, engine and format choices. Press Space or Enter to select one. In sizing fields, press Enter, Tab or leave the field to apply an edit. Escape cancels it. An empty or invalid required field restores its previous value. Use whole tokens and sessions, and positive rates and latencies such as `0.01` req/s and `0.18` seconds. Clear a custom price to return to the catalogue price.
+
+Use **Pin** to save a snapshot in this browser, change the settings, then open **Compare** to inspect differences or load a saved scenario. To try a new model, select **Import a model** beside the model picker. Fetch a public repository, choose a JSON file or paste JSON and select **Convert**. Check the preview and select **Use in the estimator**. Editing the input clears the preview. A link to a local import requires the same model on the receiving side.
 
 The five result tabs are **Detail**, **Throughput**, **Sizing**, **Comparison** and **Import a model**. Sizing has two objectives sharing one table: **Load and latency** (average requests, SLOs, aggregated versus P/D deployment) and **Concurrent sessions** (worst-case full contexts, with replicas). Sort by hourly cost (default) or total GPUs, and filter by card group. Memory errors link directly to the minimum one-session plan at the current context.
 

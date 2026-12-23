@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { SupportLevel } from "@/lib/config-schema";
 import { usePrefs } from "./Prefs";
 
@@ -30,6 +30,10 @@ export function ChipGroup({
   className?: string;
 }) {
   const { t } = usePrefs();
+  // Moving past an incompatible card or engine must not apply its format fallbacks.
+  const [focused, setFocused] = useState<string | null>(null);
+  const enabled = options.filter((o) => o.level !== "unsupported");
+  const tabStop = enabled.find((o) => o.id === focused) ?? enabled.find((o) => o.id === value) ?? enabled[0];
   return (
     <div className={`chips ${className}`} role="radiogroup" aria-label={label}>
       {options.map((o) => {
@@ -51,7 +55,17 @@ export function ChipGroup({
             type="button"
             role="radio"
             aria-checked={checked}
-            aria-disabled={disabled}
+            disabled={disabled}
+            tabIndex={o === tabStop ? 0 : -1}
+            onFocus={() => setFocused(o.id)}
+            onBlur={() => setFocused(null)}
+            onKeyDown={(e) => {
+              const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+              if (!delta) return;
+              e.preventDefault();
+              const index = (enabled.indexOf(o) + delta + enabled.length) % enabled.length;
+              e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button:enabled")[index]?.focus();
+            }}
             className={cls}
             title={o.title}
             onClick={() => !disabled && onChange(o.id)}

@@ -73,6 +73,7 @@ export function ContextInput({ model, value, onChange }: { model: ModelSpec; val
           onBlur={commit}
           onKeyDown={(e) => e.key === "Enter" && commit()}
           aria-invalid={!valid}
+          aria-describedby="ctx-hint"
           title={t("Valeur libre : 200000, 200k, 1,5M…", "Any value: 200000, 200k, 1.5M…")}
         />
         {limits.map((l) => (
@@ -81,7 +82,8 @@ export function ContextInput({ model, value, onChange }: { model: ModelSpec; val
           </button>
         ))}
       </div>
-      <p className="hint">
+      <p className="hint" id="ctx-hint">
+        {!valid && <span className="field-error" role="status">{t(`Saisissez de ${fmt.int(MIN_CONTEXT)} à ${fmt.int(MAX_CONTEXT)} tokens. `, `Enter ${fmt.int(MIN_CONTEXT)} to ${fmt.int(MAX_CONTEXT)} tokens. `)}</span>}
         {t("Valeur libre (", "Any value (")}
         <code>--max-model-len</code>
         {t(") ou paliers.", ") or presets.")}

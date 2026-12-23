@@ -30,8 +30,8 @@ import { IMPORTED_FAMILY, ModelCombobox } from "./ModelCombobox";
 import { IssuesPanel, Kpi, KvBreakdown, MemoryBar, ModelCard, SessionsChart } from "./panels";
 import { PerfPanel } from "./PerfPanel";
 import { PrefsToggles, usePrefs } from "./Prefs";
-import { SizingPanel, type SizingChoice } from "./SizingPanel";
-import { WorkloadFields } from "./WorkloadPanel";
+import { SizingFields, SizingPanel, type SizingChoice } from "./SizingPanel";
+import { NumberField } from "./NumberField";
 import { ResultSummary } from "./ResultSummary";
 import { HelpTip } from "./HelpTip";
 
@@ -63,6 +63,12 @@ function writeStorage(key: string, value: unknown) {
   }
 }
 
+function focusSection(id: string) {
+  const section = document.getElementById(id);
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: "start" });
+}
+
 const usable = (s: Support) => s.level !== "unsupported";
 
 /** Automatic adjustment message, kept in both languages so it follows a language switch. */
@@ -80,12 +86,10 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const [pinned, setPinned] = useState<Scenario[]>([]);
   const tab = s.tab ?? (s.start === "load" ? "sizing" : "detail");
   const setTab = (tab: TabId) => setS((prev) => ({ ...prev, tab }));
-  const setObjective = (sizingObjective: "load" | "sessions") => setS((prev) => ({ ...prev, sizingObjective }));
-  const setTarget = (targetSessions: number) => setS((prev) => ({ ...prev, targetSessions }));
   const [ready, setReady] = useState(false);
   const [sizingReset, setSizingReset] = useState(0);
   const loadFirst = s.start === "load";
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkStatus, setLinkStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   // --- Browser-specific data (after hydration)
   useEffect(() => {
@@ -105,7 +109,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   useEffect(() => {
     if (!ready) return;
     window.history.replaceState(null, "", `?${scenarioToQuery(s)}`);
-    setLinkCopied(false);
+    setLinkStatus("idle");
   }, [s, ready]);
 
   const model = models.find((m) => m.id === s.modelId) ?? models[0];
@@ -206,6 +210,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
     const fixed = scenarioFromQuery(config, models, Object.fromEntries(new URLSearchParams(scenarioToQuery(next))));
     setNotices(fixed.adjustments.map((a) => notice(adjustmentMessage(a, "fr", config, models), adjustmentMessage(a, "en", config, models))));
     setS({ ...fixed.scenario, tab });
+    focusSection("tab-compare");
   };
   const applySizing = (c: SizingChoice) => {
     const sameGpu = c.gpuId === s.gpuId;
@@ -217,20 +222,22 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
         ? [notice("Mémoire visible personnalisée réinitialisée (autre carte).", "Custom visible memory reset (different card).")]
         : []),
     ]);
-    setS({ ...s, ...c, start: "hardware", memGiB: sameGpu ? s.memGiB : undefined, priceUsd: sameGpu ? s.priceUsd : undefined });
+    writeStorage(STORAGE.tab, "detail");
+    requestAnimationFrame(() => focusSection("results-kpis"));
+    setS({ ...s, ...c, start: "hardware", tab: "detail", memGiB: sameGpu ? s.memGiB : undefined, priceUsd: sameGpu ? s.priceUsd : undefined });
   };
 
   const pin = () => {
     const next = [...pinned, s].slice(-6);
     setPinned(next);
     writeStorage(STORAGE.pinned, next);
-    setTab("compare");
-    writeStorage(STORAGE.tab, "compare");
+    openTab("compare");
   };
   const unpin = (i: number) => {
     const next = pinned.filter((_, k) => k !== i);
     setPinned(next);
     writeStorage(STORAGE.pinned, next);
+    focusSection("tab-compare");
   };
   const addImported = (source: ModelSource) => {
     // Another tab may have saved a model since this preview was created.
@@ -255,6 +262,17 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const selectTab = (t: TabId) => {
     setTab(t);
     writeStorage(STORAGE.tab, t);
+  };
+
+  const openTab = (next: TabId) => {
+    selectTab(next);
+    focusSection(`tab-${next}`);
+  };
+  const workflow = (start: "load" | "hardware") => {
+    const next = start === "load" ? "sizing" : "detail";
+    update({ start, tab: next });
+    writeStorage(STORAGE.tab, next);
+    document.getElementById("settings")?.scrollTo(0, 0);
   };
 
   // --- Calculations
@@ -393,9 +411,9 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      setLinkCopied(true);
+      setLinkStatus("copied");
     } catch {
-      setLinkCopied(false);
+      setLinkStatus("failed");
     }
   };
 
@@ -405,8 +423,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
         <div className="header-main">
           <h1>{t("Estimateur KV cache", "KV cache estimator")}</h1>
           <div className="segmented start-selector" role="group" aria-label={t("Point de départ", "Starting point")}>
-            <button type="button" aria-pressed={!loadFirst} className={!loadFirst ? "on" : ""} onClick={() => update({ start: "hardware" })}>{t("Partir du matériel", "Start from hardware")}</button>
-            <button type="button" aria-pressed={loadFirst} className={loadFirst ? "on" : ""} onClick={() => { update({ start: "load" }); setObjective("load"); selectTab("sizing"); }}>{t("Partir de la charge", "Start from load")}</button>
+            <button type="button" aria-pressed={!loadFirst} className={!loadFirst ? "on" : ""} onClick={() => workflow("hardware")}>{t("Quelle capacité sur mon matériel ?", "How much fits on my hardware?")}</button>
+            <button type="button" aria-pressed={loadFirst} className={loadFirst ? "on" : ""} onClick={() => workflow("load")}>{t("Quel matériel pour mon besoin ?", "What hardware do I need?")}</button>
           </div>
         </div>
         <div className="header-side">
@@ -421,19 +439,22 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
 
       <main className={`layout${loadFirst ? " load-first" : ""}`}>
         {/* ------------------------------------------------ Parameters */}
-        <section className="panel form" aria-label={t("Paramètres", "Settings")}>
+        <section className="panel form" id="settings" tabIndex={-1} aria-label={t("Paramètres", "Settings")}>
           <div className="field">
-            <label className="field-label">{t("Modèle", "Model")}</label>
+            <div className="row-between">
+              <strong>{t("Modèle", "Model")}</strong>
+              <button type="button" className="link" onClick={() => openTab("import")}>{t("Importer un modèle", "Import a model")}</button>
+            </div>
             <ModelCombobox models={models} value={model.id} onChange={setModel} />
             <ModelCard model={model} />
           </div>
 
           {loadFirst && <>
-            <WorkloadFields input={input} workload={s.workload} priceUsd={s.priceUsd} onChange={(workload, priceUsd) => update({ workload, priceUsd })} />
+            <SizingFields input={input} scenario={s} onUpdate={update} />
             <ContextInput model={model} value={ctx} onChange={(v) => update({ ctx: v })} />
           </>}
-          <details className="hardware-settings" open={!loadFirst}>
-            <summary className="field-label">{t("Matériel", "Hardware")}</summary>
+          <details key={s.start} className="hardware-settings" open={!loadFirst}>
+            <summary className="field-label">{loadFirst ? t("Instance de référence", "Reference instance") : t("Matériel", "Hardware")} · {s.gpuCount} × {gpu.name}</summary>
           <div className="hardware-fields">
           <div className="field">
             <GpuPicker gpus={config.gpus} value={s.gpuId} onChange={setGpu} />
@@ -477,6 +498,8 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             </p>
           </div>
 
+          </div>
+          </details>
           <div className="field">
             <div className="field-label">{t("Moteur d'inférence", "Inference engine")}
               {engine.description && <HelpTip label={t("Description du moteur", "Engine description")}>{engine.description}</HelpTip>}
@@ -511,7 +534,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               {t("Réserve hors moteur par GPU", "Reserve outside the engine per GPU")} <strong className="value">{t(`${s.reservePct} %`, `${s.reservePct}%`)}</strong>
               <span className="muted"> ({fmt.bytes(est.memory.reservePerGpuBytes)})</span>
             </label>
-            <input id="reserve" type="range" min={0} max={30} step={1} value={s.reservePct} onChange={(e) => update({ reservePct: Number(e.target.value) })} />
+            <input id="reserve" type="range" min={0} max={50} step={1} value={s.reservePct} onChange={(e) => update({ reservePct: Number(e.target.value) })} />
             <p className="hint">
               {ov.inBudget
                 ? t("Mémoire laissée hors du moteur : contexte CUDA, autres processus, fragmentation.", "Memory left outside the engine: CUDA context, other processes, fragmentation.")
@@ -539,43 +562,29 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
 
             <label className="inline-form">
               <span>{t("Mémoire visible par GPU", "Visible memory per GPU")}</span>
-              <input
-                type="number"
-                step="0.1"
-                min={1}
-                value={s.memGiB ?? ""}
+              <NumberField value={s.memGiB}
                 placeholder={String(gpu.memoryGiB)}
-                onChange={(e) => update({ memGiB: e.target.value ? Number(e.target.value) : undefined })}
-              />
+                onCommit={(memGiB: number | undefined) => update({ memGiB })} />
               <span className="muted">{t(`Gio (${gpu.vendor === "amd" ? "amd-smi" : "nvidia-smi"} MiB ÷ 1024)`, `GiB (${gpu.vendor === "amd" ? "amd-smi" : "nvidia-smi"} MiB ÷ 1024)`)}</span>
             </label>
             <label className="inline-form">
               <span>{t("Tokens par étape", "Tokens per step")}</span>
-              <input
-                type="number"
-                min={256}
-                step={1024}
-                value={s.batchedTokens ?? ""}
+              <NumberField integer value={s.batchedTokens}
                 placeholder={String(runtimeDefaults(engine, gpu, s.memGiB).maxNumBatchedTokens)}
-                onChange={(e) => update({ batchedTokens: Number(e.target.value) > 0 ? Math.round(Number(e.target.value)) : undefined })}
-              />
+                onCommit={(batchedTokens: number | undefined) => update({ batchedTokens })} />
               <span className="muted">{engine.flags.maxNumBatchedTokens ?? t("prefill fractionné", "chunked prefill")}</span>
             </label>
             <label className="inline-form">
               <span>{t("Activations et runtime mesurés", "Measured activations and runtime")}</span>
-              <input
-                type="number"
-                min={0}
-                step={0.1}
-                value={s.overheadGiB ?? ""}
+              <NumberField allowZero value={s.overheadGiB}
                 placeholder={(est.memory.overhead.overridden ? 0 : est.memory.overhead.totalBytes / GIB).toFixed(1)}
-                onChange={(e) => update({ overheadGiB: e.target.value === "" ? undefined : Math.max(0, Number(e.target.value)) })}
-              />
+                onCommit={(overheadGiB: number | undefined) => update({ overheadGiB })} />
               <span className="muted">{t("Gio par GPU (remplace l'estimation)", "GiB per GPU (replaces the estimate)")}</span>
             </label>
             <label className="inline-form">
               <span>{t("Offload KV vers la RAM CPU", "KV offload to CPU RAM")}</span>
-              <input type="number" min={0} step={16} value={s.offloadGiB || ""} placeholder="0" onChange={(e) => update({ offloadGiB: Math.max(0, Number(e.target.value) || 0) })} />
+              <NumberField allowZero value={s.offloadGiB || undefined} placeholder="0"
+                onCommit={(v: number | undefined) => update({ offloadGiB: v ?? 0 })} />
               <span className="muted">{t("Gio par GPU", "GiB per GPU")}</span>
             </label>
             {gpu.hostMemoryGiBPerGpu > 0 && s.offloadGiB !== gpu.hostMemoryGiBPerGpu && (
@@ -595,27 +604,35 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             </p>
           </div>
           </details>
-          </div>
-          </details>
+          <button type="button" className="btn primary" onClick={() => loadFirst ? openTab("sizing") : focusSection("results-kpis")}>
+            {loadFirst ? t("Voir les plans", "View plans") : t("Voir la capacité", "View capacity")}
+          </button>
         </section>
 
         {/* ------------------------------------------------ Results */}
         <section className="results" aria-label={t("Résultats", "Results")}>
           <ResultSummary fits={est.fitsOneRequest} blocking={blocking} capacity={est}
             tokPerSec={perf.single.tokPerSecPerSession} pricePerGpu={s.priceUsd ?? gpu.priceUsdPerHour} gpuCount={s.gpuCount}
-            targetId={loadFirst ? "sizing-panel" : "results-kpis"} loadFirst={loadFirst} />
-          <div className="toolbar">
-            <button type="button" className="btn" onClick={pin} disabled={pinned.length >= 6} title={t("Ajouter à la comparaison", "Add to the comparison")}>
-              📌 {t("Épingler", "Pin")}
-            </button>
-            <button type="button" className="btn" onClick={copyLink}>
-              {linkCopied ? t("✓ Lien copié", "✓ Link copied") : t("🔗 Copier le lien", "🔗 Copy link")}
-            </button>
-            <button type="button" className="btn" onClick={exportJson}>
-              ⬇ Export JSON
-            </button>
+            loadFirst={loadFirst} onShowPlans={() => openTab("sizing")} />
+          <div className="row-between results-heading">
+            <h2>{loadFirst ? t("Dimensionnement", "Sizing") : t("Capacité par instance", "Capacity per instance")}</h2>
+            <div className="toolbar">
+              <button type="button" className="btn edit-settings" onClick={() => focusSection("settings")}>{t("Paramètres", "Settings")}</button>
+              <button type="button" className="btn" onClick={() => openTab("compare")}>{t("Comparer", "Compare")} ({pinned.length}/6)</button>
+              <button type="button" className="btn" onClick={pin} disabled={pinned.length >= 6} title={t("Ajouter à la comparaison", "Add to the comparison")}>
+                📌 {t("Épingler", "Pin")}
+              </button>
+              <button type="button" className="btn" onClick={copyLink}>
+                {linkStatus === "copied" ? t("✓ Lien copié", "✓ Link copied") : t("🔗 Copier le lien", "🔗 Copy link")}
+              </button>
+              <button type="button" className="btn" onClick={exportJson}>
+                ⬇ Export JSON
+              </button>
+            </div>
           </div>
-
+          {linkStatus === "failed" && <p role="alert" className="error-box">{t("Copie impossible. Copiez le lien dans la barre d’adresse.", "Copy failed. Copy the link from the address bar.")}</p>}
+          {imported.some((m) => m.id === s.modelId) && <p className="hint">{t("Modèle local. Pour ouvrir ce lien ailleurs, ajoutez aussi le modèle au catalogue.", "Local model. To open this link elsewhere, add the model to the catalogue too.")}</p>}
+          {loadFirst && <IssuesPanel issues={[]} notices={notices.map((n) => n[lang])} />}
           {!loadFirst && <>
           <div className="kpis" id="results-kpis" tabIndex={-1} aria-label={t("Indicateurs", "Indicators")}>
             <Kpi
@@ -691,7 +708,7 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
             />
           </div>
 
-          <button type="button" className="perf-strip" onClick={() => selectTab("perf")} title={t("Voir le détail du débit", "See the throughput details")}>
+          <button type="button" className="perf-strip" onClick={() => openTab("perf")} title={t("Voir le détail du débit", "See the throughput details")}>
             <span>
               ⚡ {t("Débit estimé", "Estimated throughput")}
               {blocking ? t(" (théorique, configuration invalide)", " (theoretical, invalid configuration)") : ""}
@@ -711,21 +728,32 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
           <MemoryBar est={est} gpuCount={s.gpuCount} />
 
           <IssuesPanel issues={issues} notices={notices.map((n) => n[lang])} onFindMinimum={() => {
-            setObjective("sessions"); setTarget(1); setSizingReset((n) => n + 1); selectTab("sizing");
-            requestAnimationFrame(() => document.getElementById("sizing-panel")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+            update({ sizingObjective: "sessions", targetSessions: 1 });
+            setSizingReset((n) => n + 1);
+            openTab("sizing");
           }} />
           </>}
 
-          <div className="panel" id="sizing-panel" tabIndex={-1}>
-            <div className="tabs" role="tablist">
+          <div className="panel" id="sizing-panel">
+            <div className="tabs" role="tablist" aria-label={t("Vues", "Views")}
+              onKeyDown={(e) => {
+                const index = TABS.findIndex((x) => x.id === tab);
+                const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[e.key];
+                if (next === undefined) return;
+                e.preventDefault();
+                const id = TABS[(next + TABS.length) % TABS.length].id;
+                selectTab(id);
+                document.getElementById(`tab-${id}`)?.focus();
+              }}>
               {TABS.map((x) => (
-                <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} className={`tab${tab === x.id ? " active" : ""}`} onClick={() => selectTab(x.id)}>
+                <button key={x.id} type="button" role="tab" id={`tab-${x.id}`} aria-controls="view" tabIndex={tab === x.id ? 0 : -1} aria-selected={tab === x.id} className={`tab${tab === x.id ? " active" : ""}`} onClick={() => selectTab(x.id)}>
                   {x[lang]}
                   {x.id === "compare" && pinned.length > 0 && <span className="badge">{pinned.length}</span>}
                 </button>
               ))}
             </div>
-            <div className="tab-body">
+            <div className="tab-body" id="view" role="tabpanel" tabIndex={0} aria-labelledby={`tab-${tab}`}>
+              {loadFirst && (tab === "detail" || tab === "perf") && <h3>{t("Instance de référence", "Reference instance")} · {s.gpuCount} × {gpu.name}</h3>}
               {tab === "detail" && (
                 <>
                   <KvBreakdown est={est} ctx={ctx} gpuCount={s.gpuCount} />
@@ -750,17 +778,24 @@ export function Estimator({ source, initial }: { source: ConfigSource; initial: 
               )}
               {tab === "perf" && <PerfPanel input={input} est={est} perf={config.performance} />}
               {tab === "sizing" && <SizingPanel key={sizingReset} config={config} input={input} scenario={s}
-                onChange={(workload, priceUsd) => update({ workload, priceUsd })} onApply={applySizing}
-                onObjectiveChange={setObjective} onTargetChange={setTarget} loadFirst={loadFirst} />}
+                onUpdate={update} onApply={applySizing} loadFirst={loadFirst} />}
               {tab === "compare" && (
                 <ComparePanel config={config} models={models} current={s} pinned={pinned} onPin={pin} onRemove={unpin} onLoad={loadScenario} />
               )}
               {tab === "import" && (
-                <ImportPanel existingIds={new Set(models.map((m) => m.id))} imported={importedModels} onAdd={addImported} onClear={clearImported} />
+                <ImportPanel existingIds={new Set(models.map((m) => m.id))} imported={importedModels} onAdd={addImported} onClear={clearImported}
+                  onResume={() => {
+                    selectTab(loadFirst ? "sizing" : "detail");
+                    focusSection(loadFirst ? "tab-sizing" : "results-kpis");
+                  }} />
               )}
             </div>
           </div>
 
+          {loadFirst && issues.length > 0 && <div>
+            <h3>{t("Instance de référence", "Reference instance")} · {s.gpuCount} × {gpu.name}</h3>
+            <IssuesPanel issues={issues} notices={[]} />
+          </div>}
           <details className="panel assumptions">
             <summary>{t("Hypothèses de calcul", "Calculation assumptions")}</summary>
             <ul>
